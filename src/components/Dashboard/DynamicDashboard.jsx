@@ -808,26 +808,14 @@ export default function DynamicDashboard({
         </div>
       )}
 
-      {/* Barra Superior Cockpit (100% Limpia: Solo Botón Menú Izquierdo + Identidad Grande de la Moto) */}
-      <header className="border-b border-neutral-800/80 bg-neutral-900/75 backdrop-blur-xl px-3 sm:px-8 py-3.5 sm:py-4 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto flex items-center justify-start gap-3 sm:gap-4">
-          {/* Botón Desplegable Izquierdo */}
-          <button
-            type="button"
-            onClick={() => setIsLeftMenuOpen(true)}
-            className="px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border-2 border-amber-500/70 hover:border-amber-400 text-amber-400 flex items-center gap-2 shadow-lg shadow-amber-500/15 transition active:scale-95 cursor-pointer flex-shrink-0"
-            title="Abrir Menú Lateral Izquierdo con Todos los Botones"
-          >
-            <Menu className="w-6 h-6 text-amber-400" />
-            <span className="text-xs sm:text-sm font-racing font-black uppercase tracking-wider text-white">
-              {isEn ? 'Menu' : 'Menú'}
-            </span>
-          </button>
-
-          {/* Identidad de la Moto Ampliada para Lectura Perfecta en Celular y Desktop */}
-          <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
-            <div 
-              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-neutral-900/95 flex items-center justify-center shadow-xl cursor-pointer hover:scale-105 transition flex-shrink-0 p-2 border-2"
+      {/* Barra Superior Cockpit (Distribución Exacta por Zonas para Móvil y Desktop) */}
+      <header className="border-b border-neutral-800/80 bg-neutral-900/80 backdrop-blur-xl px-3.5 sm:px-8 py-3.5 sm:py-4 sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto flex items-stretch gap-3.5 sm:gap-5">
+          {/* COLUMNA IZQUIERDA: Arriba Logo de la Marca (Rojo) • Abajo Botón MENÚ (Amarillo) */}
+          <div className="flex flex-col items-center justify-between gap-2.5 w-[92px] sm:w-28 flex-shrink-0">
+            {/* 🔴 Arriba Izquierda: Logo Oficial de la Marca Grande */}
+            <div
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-neutral-900/95 flex items-center justify-center shadow-xl cursor-pointer hover:scale-105 transition p-2.5 border-2"
               style={{
                 borderColor: "var(--primary-accent)",
                 boxShadow: "0 0 22px var(--accent-glow)"
@@ -842,35 +830,57 @@ export default function DynamicDashboard({
               />
             </div>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
-                <h1 className="text-lg sm:text-2xl md:text-3xl font-black font-racing uppercase tracking-wide text-white leading-tight">
-                  {bikeIdentity.brand}{' '}
-                  <span style={{ color: "var(--primary-accent)" }}>{bikeIdentity.model}</span>
-                </h1>
-                <span className="text-xs sm:text-sm font-mono font-bold px-2.5 py-0.5 rounded-full bg-neutral-800 text-neutral-200 border border-neutral-600">
-                  {bikeIdentity.year}
-                </span>
-                {isWakeLocked && (
-                  <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-mono font-bold bg-emerald-950/75 text-emerald-400 border border-emerald-700/50 px-2.5 py-0.5 rounded-full">
-                    <Eye className="w-3 h-3" />
-                    {t('dashboard.wakeLockActive')}
-                  </span>
-                )}
-              </div>
+            {/* 🟡 Abajo Izquierda: Botón Desplegable MENÚ */}
+            <button
+              type="button"
+              onClick={() => setIsLeftMenuOpen(true)}
+              className="w-full py-2.5 px-2.5 rounded-2xl bg-neutral-900 hover:bg-neutral-800 border-2 border-amber-500/75 hover:border-amber-400 text-amber-400 flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/15 transition active:scale-95 cursor-pointer"
+              title="Abrir Menú Lateral Izquierdo con Todos los Botones"
+            >
+              <Menu className="w-5 h-5 text-amber-400 flex-shrink-0" />
+              <span className="text-xs sm:text-sm font-racing font-black uppercase tracking-wider text-white">
+                {isEn ? 'MENU' : 'MENÚ'}
+              </span>
+            </button>
+          </div>
 
-              <div className="text-xs sm:text-base text-neutral-200 font-mono font-semibold mt-1 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <span>{telemetrySpecs.engineCc}cc</span>
-                <span className="text-neutral-500">•</span>
-                <span className="uppercase text-neutral-300">{(bikeIdentity.category || 'sport').toUpperCase()}</span>
-                <span className="text-neutral-500">•</span>
-                <span
-                  onClick={() => onOpenOdometerModal && onOpenOdometerModal()}
-                  className="text-amber-400 bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 rounded-lg cursor-pointer hover:bg-amber-500/25 font-black text-xs sm:text-base transition"
-                >
-                  {Number(odometer).toLocaleString()} km
+          {/* COLUMNA DERECHA: 3 Filas (🔴 Título Moto • 🟢 Año/Pantalla/CC • 🔵 Odómetro Grande) */}
+          <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
+            {/* 🔴 Fila 1 (Arriba Derecha): Marca y Modelo Completo en Grande */}
+            <div>
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-black font-racing uppercase tracking-wide text-white leading-tight">
+                {bikeIdentity.brand}{' '}
+                <span style={{ color: "var(--primary-accent)" }}>{bikeIdentity.model}</span>
+              </h1>
+            </div>
+
+            {/* 🟢 Fila 2 (Centro Derecha): Año + Pantalla Activa + Cilindrada y Categoría */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-mono">
+              <span className="font-bold px-2.5 py-0.5 rounded-full bg-neutral-800 text-neutral-100 border border-neutral-600">
+                {bikeIdentity.year}
+              </span>
+              {isWakeLocked && (
+                <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-mono font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-600/50 px-2.5 py-0.5 rounded-full">
+                  <Eye className="w-3 h-3" />
+                  {t('dashboard.wakeLockActive')}
                 </span>
-              </div>
+              )}
+              <span className="text-neutral-200 font-bold">
+                {telemetrySpecs.engineCc}cc • {(bikeIdentity.category || 'sport').toUpperCase()}
+              </span>
+            </div>
+
+            {/* 🔵 Fila 3 (Abajo Derecha, alineado con MENÚ): Botón de Kilometraje Amplio y Fácil de Tocar */}
+            <div>
+              <button
+                type="button"
+                onClick={() => onOpenOdometerModal && onOpenOdometerModal()}
+                className="w-full sm:w-auto sm:min-w-[220px] py-2 px-4 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border-2 border-amber-500/50 text-amber-400 font-telemetry font-black text-base sm:text-lg flex items-center justify-center gap-2 shadow-md transition active:scale-98 cursor-pointer"
+                title="Toca para actualizar o escanear el kilometraje"
+              >
+                <Gauge className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <span>{Number(odometer).toLocaleString()} km</span>
+              </button>
             </div>
           </div>
         </div>
