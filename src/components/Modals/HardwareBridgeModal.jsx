@@ -238,7 +238,7 @@ export default function HardwareBridgeModal({
 
     setSyncSuccessMsg(
       customBannerMsg ||
-        `✅ ¡Sincronizado en toda la App! Odómetro: ${cleanKm.toLocaleString('es-CO', { maximumFractionDigits: 1 })} KM • Gasolina: ${barsFuel}/6 barras (${pctFuel}% = ${gals} Gal / ${liters}L) • Top Speed: ${fullTelemetryPayload.topSpeedRecorded} km/h • Avg: ${fullTelemetryPayload.avgSpeed} km/h • Modo ${fullTelemetryPayload.rideMode}.`
+        `✅ ¡Sincronizado en toda la App! Kilometraje: ${cleanKm.toLocaleString('es-CO', { maximumFractionDigits: 1 })} KM • Gasolina: ${barsFuel}/6 barras (${pctFuel}% = ${gals} Gal / ${liters}L • Autonomía: ${estRange} KM).`
     );
   };
 
@@ -324,32 +324,22 @@ export default function HardwareBridgeModal({
         const nextParams = {
           ...liveParams,
           odometerKm: scanned.odometerKm ?? liveParams.odometerKm,
-          speedKmh: scanned.speedKmh ?? liveParams.speedKmh ?? 0,
-          gear: scanned.gear || liveParams.gear || 'N',
           fuelBars: scanned.fuelBars ?? liveParams.fuelBars ?? 3,
-          fuelLevelPercent: scanned.fuelLevelPercent ?? liveParams.fuelLevelPercent ?? 50,
-          tempBars: scanned.tempBars ?? liveParams.tempBars ?? 3,
-          engineTempC: scanned.engineTempC ?? liveParams.engineTempC ?? 85,
-          rideMode: scanned.rideMode || liveParams.rideMode || 'SPORT',
-          topSpeedRecorded: scanned.topSpeedRecorded ?? liveParams.topSpeedRecorded ?? 112,
-          avgSpeed: scanned.avgSpeed ?? liveParams.avgSpeed ?? 33,
-          rpmIdle: scanned.rpmIdle ?? liveParams.rpmIdle ?? 1800,
-          tripAKm: scanned.tripAKm ?? liveParams.tripAKm ?? 215.7,
-          batteryVoltage: scanned.batteryVoltage ?? liveParams.batteryVoltage ?? 13.9
+          fuelLevelPercent: scanned.fuelLevelPercent ?? liveParams.fuelLevelPercent ?? 50
         };
         setLiveParams(nextParams);
 
         if (!scanned.aiReadSuccess) {
           setWarningMsg(
             scanned.summary ||
-              '📸 Foto del tacómetro cargada. Verifica o ajusta abajo el Odómetro, RPM o Barras de Gasolina y pulsa "Guardar Datos de Pantalla TFT".'
+              '📸 Foto del tacómetro cargada. Verifica o ajusta abajo el Kilometraje o las Barras de Gasolina y pulsa "Guardar Datos de Pantalla TFT".'
           );
         }
 
         pushTelemetryToApp(
           nextParams,
           scanned.source || 'Escáner Óptico IA de Tablero TFT',
-          `📸 ¡Foto del tacómetro sincronizada en el Dashboard! Odómetro: ${nextParams.odometerKm} KM • RPM: ${nextParams.rpmIdle} • Gasolina: ${nextParams.fuelBars}/6 barras (${nextParams.fuelLevelPercent}%) • Top Speed: ${nextParams.topSpeedRecorded} km/h • Avg Speed: ${nextParams.avgSpeed} km/h • Modo ${nextParams.rideMode}.`
+          `📸 ¡Foto del tacómetro sincronizada! Kilometraje: ${nextParams.odometerKm} KM • Gasolina: ${nextParams.fuelBars}/6 barras (${nextParams.fuelLevelPercent}%).`
         );
       }
     } catch (err) {
@@ -627,19 +617,19 @@ export default function HardwareBridgeModal({
               </div>
             </div>
 
-            {/* PANEL EXCLUSIVO DE DATOS VISIBLES EN TU PANTALLA FÍSICA TFT (4 DATOS REALES DE PANTALLA) */}
+            {/* PANEL EXCLUSIVO DE KILOMETRAJE Y GASOLINA EN TU PANTALLA FÍSICA TFT */}
             <div className="p-4 bg-neutral-950/95 border-2 border-amber-500/50 rounded-2xl space-y-4">
               <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
                 <div>
                   <span className="text-[10px] font-mono uppercase text-emerald-400 font-bold">
-                    DATOS VISIBLES EN TU PANTALLA FÍSICA TFT (SIN CABLE)
+                    LECTURA IA DE TABLERO / TACÓMETRO (SIN CABLE)
                   </span>
                   <h4 className="text-sm font-black font-racing uppercase text-white">
-                    Odómetro, Tacómetro (RPM), Barras de Gasolina, Modo y Velocidades
+                    Kilometraje (Odómetro Total) y Nivel de Gasolina
                   </h4>
                 </div>
                 <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-bold">
-                  Igual a tu foto TFT
+                  ODO + Gasolina
                 </span>
               </div>
 
@@ -653,38 +643,32 @@ export default function HardwareBridgeModal({
                   />
                   <div className="flex-1 text-xs font-mono space-y-1">
                     <span className="text-emerald-400 font-bold block">
-                      📸 Foto del Tacómetro Analizada y Aplicada al Dashboard
+                      📸 Foto del Tacómetro Analizada (Kilometraje y Gasolina)
                     </span>
                     <p className="text-[11px] text-neutral-300">
-                      {scannedSummary || 'Lectura sincronizada con el velocímetro, tacómetro RPM, odómetro y medidor de gasolina.'}
+                      {scannedSummary || 'Kilometraje y nivel de gasolina sincronizados en el dashboard.'}
                     </p>
                     <div className="flex flex-wrap gap-1.5 pt-1 text-[10px]">
                       <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
-                        ODO: {liveParams.odometerKm} KM
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
-                        RPM: {liveParams.rpmIdle}
+                        Kilometraje: {liveParams.odometerKm} KM
                       </span>
                       <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
-                        Gasolina: {activeFuelBars}/6 ({liveParams.fuelLevelPercent}%)
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-neutral-800 text-neutral-200 border border-neutral-700 font-bold">
-                        Top: {liveParams.topSpeedRecorded} km/h • Avg: {liveParams.avgSpeed} km/h
+                        Gasolina: {activeFuelBars}/6 barras ({liveParams.fuelLevelPercent}%)
                       </span>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* 1. ODÓMETRO DE PANTALLA (5427.7 KM) */}
+              {/* 1. KILOMETRAJE / ODÓMETRO DE PANTALLA */}
               <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-950/40 via-neutral-900 to-neutral-900 border border-amber-500/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="text-[10px] font-mono uppercase text-amber-300 font-bold flex items-center gap-1.5">
                     <Gauge className="w-3.5 h-3.5 text-amber-400" />
-                    1. ODÓMETRO EN TU PANTALLA TFT (ODO)
+                    1. KILOMETRAJE EN TU TACÓMETRO (ODÓMETRO TOTAL)
                   </span>
                   <p className="text-[11px] font-mono text-neutral-300 mt-0.5">
-                    Al cambiar el kilometraje aquí (o al subir la foto del tacómetro), la app actualiza todos los componentes y descuenta la gasolina consumida:
+                    Al leer la foto del tacómetro o ajustar el kilometraje aquí, la app actualiza el desgaste de todos tus componentes:
                   </p>
                 </div>
 
@@ -713,14 +697,14 @@ export default function HardwareBridgeModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="text-[10px] font-mono uppercase text-cyan-300 font-bold block">
-                      2. BARRAS DE GASOLINA EN TU PANTALLA TFT ({activeFuelBars} DE 6 BARRAS ENCENDIDAS)
+                      2. NIVEL DE GASOLINA EN TU TACÓMETRO ({activeFuelBars} DE 6 BARRAS ENCENDIDAS)
                     </span>
                     <span className="text-base sm:text-lg font-black text-white font-mono">
                       {liveParams.fuelLevelPercent}% &bull; {fuelGallons} Gal ({fuelLiters} L de {tankGallons} Gal) &bull; Autonomía: {rangeKm} KM
                     </span>
                   </div>
                   <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 px-2.5 py-1 rounded-lg border border-cyan-500/30">
-                    👆 Toca una barra para igualar tu pantalla
+                    👆 Toca una barra para ajustar la gasolina
                   </span>
                 </div>
 
@@ -744,73 +728,6 @@ export default function HardwareBridgeModal({
                 </div>
               </div>
 
-              {/* 3. DATOS INFERIORES DE LA PANTALLA TFT: MODO (SPORT/URBAN/RAIN), RPM TACÓMETRO, TOP SPEED Y AVG SPEED */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono">
-                <div className="p-3 rounded-xl bg-neutral-900 border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-1">3. Modo en Pantalla TFT</span>
-                  <div className="flex gap-1">
-                    {['SPORT', 'URBAN', 'RAIN'].map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => {
-                          const next = { ...liveParams, rideMode: m };
-                          setLiveParams(next);
-                          pushTelemetryToApp(next, 'Pantalla TFT');
-                        }}
-                        className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                          liveParams.rideMode === m
-                            ? 'bg-amber-500 text-black shadow'
-                            : 'bg-neutral-800 text-neutral-400 hover:text-white'
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-neutral-900 border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-1">4. RPM Tacómetro</span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      step="100"
-                      value={liveParams.rpmIdle}
-                      onChange={(e) => setLiveParams({ ...liveParams, rpmIdle: Number(e.target.value) })}
-                      className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1 text-sm font-black text-emerald-300"
-                    />
-                    <span className="text-xs text-neutral-400">RPM</span>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-neutral-900 border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-1">5. TOP SPEED (KM/H)</span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      value={liveParams.topSpeedRecorded}
-                      onChange={(e) => setLiveParams({ ...liveParams, topSpeedRecorded: Number(e.target.value) })}
-                      className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1 text-sm font-black text-amber-300"
-                    />
-                    <span className="text-xs text-neutral-400">km/h</span>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-neutral-900 border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-1">6. AVG. SPEED (KM/H)</span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      value={liveParams.avgSpeed}
-                      onChange={(e) => setLiveParams({ ...liveParams, avgSpeed: Number(e.target.value) })}
-                      className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-2.5 py-1 text-sm font-black text-cyan-300"
-                    />
-                    <span className="text-xs text-neutral-400">km/h</span>
-                  </div>
-                </div>
-              </div>
-
               <button
                 type="button"
                 onClick={() => handleApplyAllParameters('Pantalla TFT')}
@@ -818,7 +735,7 @@ export default function HardwareBridgeModal({
               >
                 <Zap className="w-4 h-4 fill-black" />
                 <span>
-                  ⚡ Guardar Datos de Pantalla TFT en la App (ODO: {liveParams.odometerKm} KM • Gasolina: {activeFuelBars}/6 barras {liveParams.fuelLevelPercent}%)
+                  ⚡ Guardar Kilometraje y Gasolina en la App (ODO: {liveParams.odometerKm} KM • Gasolina: {activeFuelBars}/6 barras {liveParams.fuelLevelPercent}%)
                 </span>
               </button>
             </div>

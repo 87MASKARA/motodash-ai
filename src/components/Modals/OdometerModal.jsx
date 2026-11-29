@@ -129,7 +129,14 @@ export default function OdometerModal({
       scannedTelemetry: scannedClusterData
         ? {
             ...scannedClusterData,
-            odometerKm: newKm
+            odometerKm: newKm,
+            fuelLitersRemaining: Number(
+              ((tankCapLiters * (Number(scannedClusterData.fuelLevelPercent) ?? 50)) / 100).toFixed(1)
+            ),
+            estimatedRangeKm: Math.round(
+              ((tankCapLiters * (Number(scannedClusterData.fuelLevelPercent) ?? 50)) / 100) *
+                (Number(bike?.hojaDeVida?.hardwareTelemetry?.realKmPerLiter) || 36)
+            )
           }
         : null,
       fuelData: recordType === 'fuel'
@@ -275,54 +282,41 @@ export default function OdometerModal({
                   </div>
                 </div>
 
-                {/* Controles rápidos editables de los datos de la foto */}
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-500/20">
-                  <div>
-                    <label className="text-[9px] text-neutral-400 uppercase block">Velocidad Foto (km/h)</label>
-                    <input
-                      type="number"
-                      value={scannedClusterData.speedKmh ?? 0}
-                      onChange={(e) =>
-                        setScannedClusterData((prev) => ({
-                          ...prev,
-                          speedKmh: Math.max(0, Number(e.target.value) || 0)
-                        }))
-                      }
-                      className="w-full bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs font-bold text-cyan-300 mt-0.5"
-                    />
+                {/* Selector rápido editable de Nivel de Gasolina detectado en la foto */}
+                <div className="pt-2 border-t border-emerald-500/20 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] text-emerald-300 font-bold uppercase">
+                      ⛽ Gasolina Detectada: {scannedClusterData.fuelBars ?? 3}/6 Barras ({scannedClusterData.fuelLevelPercent ?? 50}%)
+                    </label>
+                    <span className="text-[9px] text-neutral-400">Toca para ajustar barras</span>
                   </div>
-                  <div>
-                    <label className="text-[9px] text-neutral-400 uppercase block">RPM Tacómetro</label>
-                    <input
-                      type="number"
-                      step="100"
-                      value={scannedClusterData.rpmIdle ?? 1800}
-                      onChange={(e) =>
-                        setScannedClusterData((prev) => ({
-                          ...prev,
-                          rpmIdle: Math.max(0, Number(e.target.value) || 0)
-                        }))
-                      }
-                      className="w-full bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs font-bold text-amber-300 mt-0.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[9px] text-neutral-400 uppercase block">Gasolina (0-6 Barras)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="6"
-                      value={scannedClusterData.fuelBars ?? 3}
-                      onChange={(e) => {
-                        const bars = Math.min(6, Math.max(0, Number(e.target.value) || 0));
-                        setScannedClusterData((prev) => ({
-                          ...prev,
-                          fuelBars: bars,
-                          fuelLevelPercent: Math.round((bars / 6) * 100)
-                        }));
-                      }}
-                      className="w-full bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs font-bold text-emerald-300 mt-0.5"
-                    />
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] font-black text-amber-400 px-1">E</span>
+                    {[1, 2, 3, 4, 5, 6].map((barIdx) => {
+                      const activeBars = scannedClusterData.fuelBars ?? 3;
+                      return (
+                        <button
+                          key={barIdx}
+                          type="button"
+                          onClick={() => {
+                            const pct = Math.round((barIdx / 6) * 100);
+                            setScannedClusterData((prev) => ({
+                              ...prev,
+                              fuelBars: barIdx,
+                              fuelLevelPercent: pct
+                            }));
+                          }}
+                          className={`h-6 flex-1 rounded-md text-[10px] font-bold transition ${
+                            barIdx <= activeBars
+                              ? 'bg-emerald-400 text-black shadow-[0_0_8px_rgba(52,211,153,0.6)]'
+                              : 'bg-neutral-900 text-neutral-500 border border-neutral-800 hover:bg-neutral-800'
+                          }`}
+                        >
+                          {barIdx}
+                        </button>
+                      );
+                    })}
+                    <span className="text-[10px] font-black text-white px-1">F</span>
                   </div>
                 </div>
               </div>

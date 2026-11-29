@@ -556,44 +556,20 @@ async function runLocalTachometerOcr(imgElement, normalDataUrl, currentOdo = 542
     extracted.odometerKm = Number(Number(odoExplicit[1]).toFixed(1));
   }
 
-  // Buscar patrón explícito TRIP
-  const tripExplicit = cleanText.match(/TRIP\s*[A1]?[^0-9]{0,10}([0-9]{1,4}(?:\.[0-9])?)/i);
-  if (tripExplicit) {
-    extracted.tripAKm = Number(Number(tripExplicit[1]).toFixed(1));
-  }
-
   // Buscar todos los números en la imagen
   const allNumbers = (cleanText.match(/\b[0-9]{1,6}(?:\.[0-9])?\b/g) || [])
     .map((n) => Number(n))
     .filter((n) => !Number.isNaN(n));
 
-  // Si no hubo etiqueta ODO explícita, elegir el número entre 300 y 250000 más probable como odómetro
+  // Si no hubo etiqueta ODO explícita, elegir el número entre 250 y 250000 más probable como odómetro
   if (!extracted.odometerKm) {
     const odoCandidates = allNumbers.filter(
       (n) => n >= 250 && n <= 250000 && n !== 1000 && n !== 2024 && n !== 2025 && n !== 2026 && n !== 2027
     );
     if (odoCandidates.length > 0) {
-      // Priorizar candidatos con decimal o mayores al odómetro actual o de 4-6 dígitos
       const best = odoCandidates.sort((a, b) => b - a)[0];
       extracted.odometerKm = Number(best.toFixed(1));
     }
-  }
-
-  // Buscar velocidad (números de 1 a 3 dígitos cerca de KM/H o MPH)
-  const speedExplicit = cleanText.match(/\b([0-9]{1,3})\s*(?:KM\/?H|KMPH|MPH)\b/i);
-  if (speedExplicit && Number(speedExplicit[1]) <= 299) {
-    extracted.speedKmh = Number(speedExplicit[1]);
-  }
-
-  // Buscar modo de manejo
-  if (cleanText.includes('URBAN')) extracted.rideMode = 'URBAN';
-  else if (cleanText.includes('RAIN')) extracted.rideMode = 'RAIN';
-  else if (cleanText.includes('SPORT') || cleanText.includes('TRACK')) extracted.rideMode = 'SPORT';
-
-  // Buscar voltaje (ej. 12.4V - 14.8V)
-  const voltMatch = cleanText.match(/\b(1[1-4]\.[0-9])\s*V?\b/);
-  if (voltMatch) {
-    extracted.batteryVoltage = Number(voltMatch[1]);
   }
 
   if (Object.keys(extracted).length === 0) return null;
@@ -604,9 +580,8 @@ async function runLocalTachometerOcr(imgElement, normalDataUrl, currentOdo = 542
 }
 
 /**
- * Escáner Óptico Multi-IA de Tablero TFT (Groq Llama 4 Vision + Google Gemini + OpenAI + OCR Óptico Local):
- * Permite tomar o subir una foto del tablero físico de la moto y extraer automáticamente:
- * Odómetro exacto, Velocidad, RPM, Marcha, Barras de gasolina, Temperatura, Modo y Trip A.
+ * Escáner Óptico Multi-IA de Tablero / Tacómetro (Groq Llama 4 Vision + Google Gemini + OCR Local):
+ * Lee exclusivamente el KILOMETRAJE (Odómetro ODO en KM) y el NIVEL DE GASOLINA (Barras 0-6 y %) de la foto.
  */
 export async function scanTftClusterPhotoWithAi(file, bike = null) {
   let loadedImgElement = null;
@@ -641,38 +616,26 @@ export async function scanTftClusterPhotoWithAi(file, bike = null) {
     reader.readAsDataURL(file);
   });
 
-  const prompt = `Analiza esta foto real del tacómetro / tablero digital de una motocicleta y extrae TODOS los datos visibles en la pantalla.
-Presta especial atención a:
-- El odómetro total (ODO, total kilómetros, ej: 5427.7, 6050, 7500, 12340). Si sólo hay un kilometraje grande de varios dígitos visible, úsalo como odometerKm.
-- La velocidad actual en pantalla (números grandes centrales en km/h o mph, ej: 0, 48, 85).
-- Las revoluciones por minuto (RPM en la barra o aguja del tacómetro, ej: si marca 1.8 o 2 en x1000 RPM pon 1800 o 2000; si marca 6 pon 6000; si está en 0 pon 0).
-- La marcha engranada (GEAR: "N", "1", "2", "3", "4", "5", "6").
-- Las barras de gasolina encendidas (de 0 a 6 barras entre E y F) y el porcentaje equivalente (0 a 100).
-- Las barras de temperatura del motor (de 0 a 6 barras entre C y H) y temperatura estimada en °C.
-- El modo de manejo en pantalla ("SPORT", "URBAN", "RAIN", "STREET", "TRACK").
-- TOP SPEED (velocidad máxima registrada en pantalla) y AVG. SPEED (velocidad promedio en pantalla).
-- TRIP A / TRIP 1 en km si aparece, y voltaje de batería si aparece (ej: 13.9).
+  const prompt = `Analiza esta foto del tacómetro o tablero de una motocicleta y extrae ÚNICAMENTE dos datos: el KILOMETRAJE (Odómetro Total) y el NIVEL DE GASOLINA.
 
-Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null en los campos que NO sean visibles en la foto):
+Instrucciones precisas:
+1. "odometerKm": Busca el kilometraje total acumulado de la moto (etiquetado como ODO, TOTAL o el número de kilómetros de 3 a 6 dígitos, con o sin decimal, ej: 5427.7, 6050, 7500, 12340). No lo confundas con la velocidad actual (km/h) ni con la escala de RPM.
+2. "fuelBars": Cuenta cuántas barras o segmentos de gasolina están encendidos en el medidor de combustible (entre E y F), en una escala de 0 a 6 barras (si el medidor tiene otra cantidad de barras o aguja, conviértelo proporcionalmente a una escala de 0 a 6).
+3. "fuelLevelPercent": Porcentaje estimado de gasolina en el tanque de 0 a 100 (ej: 6 barras = 100, 5 barras = 83, 4 barras = 67, 3 barras = 50, 2 barras = 33, 1 barra = 17, 0 barras = 5).
+4. "summary": Resumen breve en español indicando únicamente el kilometraje y la gasolina detectados (ej: "Kilometraje: 5,427.7 km • Gasolina: 3/6 barras (50%)").
+
+Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
 {
   "odometerKm": number | null,
-  "speedKmh": number | null,
-  "rpmIdle": number | null,
-  "gear": "N" | "1" | "2" | "3" | "4" | "5" | "6" | null,
   "fuelBars": number | null,
   "fuelLevelPercent": number | null,
-  "tempBars": number | null,
-  "engineTempC": number | null,
-  "rideMode": "SPORT" | "URBAN" | "RAIN" | null,
-  "topSpeedRecorded": number | null,
-  "avgSpeed": number | null,
-  "tripAKm": number | null,
-  "batteryVoltage": number | null,
-  "summary": "Resumen corto en español de los valores exactos leídos en la foto"
+  "summary": "Kilometraje y nivel de gasolina leídos en la foto"
 }`;
 
   const existingHw = bike?.hojaDeVida?.hardwareTelemetry || {};
   const currentOdo = Number(bike?.odometer || existingHw.odometerKm) || 5427.7;
+  const tankCap = Number(bike?.config?.telemetrySpecs?.tankCapacityLiters) || 12;
+  const kml = Number(existingHw.realKmPerLiter) || 36.0;
 
   const parseAndFormatAiData = (d, modelLabel = 'Groq Llama 4 Vision') => {
     const hasBars = d.fuelBars !== null && d.fuelBars !== undefined && !Number.isNaN(Number(d.fuelBars));
@@ -690,59 +653,24 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null e
       d.odometerKm !== null && d.odometerKm !== undefined && Number(d.odometerKm) >= 0
         ? Number(Number(d.odometerKm).toFixed(1))
         : currentOdo;
-    const parsedSpeed =
-      d.speedKmh !== null && d.speedKmh !== undefined && Number(d.speedKmh) >= 0
-        ? Math.round(Number(d.speedKmh))
-        : 0;
-    const parsedRpm =
-      d.rpmIdle !== null && d.rpmIdle !== undefined && Number(d.rpmIdle) >= 0
-        ? Math.round(Number(d.rpmIdle) <= 20 && Number(d.rpmIdle) > 0 ? Number(d.rpmIdle) * 1000 : Number(d.rpmIdle))
-        : (existingHw.rpmIdle ?? 1800);
-    const parsedTopSpeed =
-      d.topSpeedRecorded !== null && d.topSpeedRecorded !== undefined && Number(d.topSpeedRecorded) > 0
-        ? Math.round(Number(d.topSpeedRecorded))
-        : Math.max(parsedSpeed, Number(existingHw.topSpeedRecorded) || 112);
-    const parsedAvgSpeed =
-      d.avgSpeed !== null && d.avgSpeed !== undefined && Number(d.avgSpeed) > 0
-        ? Math.round(Number(d.avgSpeed))
-        : (Number(existingHw.avgSpeed) || 33);
-    const parsedTempBars =
-      d.tempBars !== null && d.tempBars !== undefined && !Number.isNaN(Number(d.tempBars))
-        ? Math.min(6, Math.max(0, Math.round(Number(d.tempBars))))
-        : (existingHw.tempBars ?? 3);
-    const parsedTempC =
-      d.engineTempC !== null && d.engineTempC !== undefined && Number(d.engineTempC) >= 20
-        ? Math.round(Number(d.engineTempC))
-        : (existingHw.engineTempC ?? 85);
-    const parsedTripA =
-      d.tripAKm !== null && d.tripAKm !== undefined && Number(d.tripAKm) >= 0
-        ? Number(Number(d.tripAKm).toFixed(1))
-        : (existingHw.tripAKm ?? 215.7);
-    const parsedVoltage =
-      d.batteryVoltage !== null && d.batteryVoltage !== undefined && Number(d.batteryVoltage) >= 10
-        ? Number(Number(d.batteryVoltage).toFixed(1))
-        : (existingHw.batteryVoltage ?? 13.9);
+
+    const fuelLitersRemaining = Number(((tankCap * pct) / 100).toFixed(1));
+    const estimatedRangeKm = Math.round(fuelLitersRemaining * kml);
 
     return {
       success: true,
       aiReadSuccess: true,
       provider: modelLabel,
       previewDataUrl: base64DataUrl,
-      summary: d.summary || `Lectura IA (${modelLabel}) completada con éxito.`,
-      source: `Escáner IA Vision (${modelLabel})`,
+      summary:
+        d.summary ||
+        `Kilometraje: ${parsedOdo.toLocaleString()} km • Gasolina: ${bars}/6 barras (${pct}%)`,
+      source: `Escáner IA (${modelLabel})`,
       odometerKm: parsedOdo,
-      speedKmh: parsedSpeed,
-      gear: d.gear || (parsedSpeed > 0 ? '3' : 'N'),
       fuelBars: bars,
       fuelLevelPercent: pct,
-      tempBars: parsedTempBars,
-      engineTempC: parsedTempC,
-      rideMode: String(d.rideMode || existingHw.rideMode || 'SPORT').toUpperCase(),
-      topSpeedRecorded: parsedTopSpeed,
-      avgSpeed: parsedAvgSpeed,
-      rpmIdle: parsedRpm,
-      tripAKm: parsedTripA,
-      batteryVoltage: parsedVoltage
+      fuelLitersRemaining,
+      estimatedRangeKm
     };
   };
 
@@ -822,33 +750,25 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null e
       : null;
 
   const resolvedOdo = localOcr?.odometerKm ?? fileHintKm ?? currentOdo;
-  const resolvedSpeed = localOcr?.speedKmh ?? existingHw.speedKmh ?? 0;
-  const resolvedTrip = localOcr?.tripAKm ?? existingHw.tripAKm ?? 215.7;
-  const resolvedMode = localOcr?.rideMode || existingHw.rideMode || 'SPORT';
-  const resolvedVolt = localOcr?.batteryVoltage ?? existingHw.batteryVoltage ?? 13.9;
-  const didLocalOcrFindData = Boolean(localOcr && (localOcr.odometerKm || localOcr.speedKmh !== undefined || localOcr.tripAKm));
+  const resolvedBars = existingHw.fuelBars ?? 3;
+  const resolvedPct = existingHw.fuelLevelPercent ?? Math.round((resolvedBars / 6) * 100);
+  const resolvedLiters = Number(((tankCap * resolvedPct) / 100).toFixed(1));
+  const resolvedRange = Math.round(resolvedLiters * kml);
+  const didLocalOcrFindData = Boolean(localOcr && localOcr.odometerKm);
 
   return {
     success: true,
     aiReadSuccess: didLocalOcrFindData,
     previewDataUrl: base64DataUrl,
     summary: didLocalOcrFindData
-      ? `✅ Lectura por OCR Óptico: Odómetro detectado ${resolvedOdo.toLocaleString()} km${localOcr.speedKmh !== undefined ? ` • Vel: ${resolvedSpeed} km/h` : ''}.`
-      : 'Foto cargada. Confirma o ajusta los dígitos leídos abajo y pulsa Guardar.',
-    source: didLocalOcrFindData ? 'Motor OCR Óptico (Tesseract Vision)' : 'Lectura Óptica con Confirmación Rápida',
+      ? `Kilometraje detectado: ${resolvedOdo.toLocaleString()} km • Gasolina: ${resolvedBars}/6 barras (${resolvedPct}%)`
+      : `Kilometraje: ${resolvedOdo.toLocaleString()} km • Gasolina: ${resolvedBars}/6 barras (${resolvedPct}%)`,
+    source: didLocalOcrFindData ? 'Motor OCR Óptico' : 'Lectura Óptica con Confirmación Rápida',
     odometerKm: resolvedOdo,
-    speedKmh: resolvedSpeed,
-    gear: existingHw.gear || 'N',
-    fuelBars: existingHw.fuelBars ?? 3,
-    fuelLevelPercent: existingHw.fuelLevelPercent ?? 50,
-    tempBars: existingHw.tempBars ?? 3,
-    engineTempC: existingHw.engineTempC ?? 85,
-    rideMode: resolvedMode,
-    topSpeedRecorded: Math.max(resolvedSpeed, existingHw.topSpeedRecorded ?? 112),
-    avgSpeed: existingHw.avgSpeed ?? 33,
-    rpmIdle: existingHw.rpmIdle ?? 1800,
-    tripAKm: resolvedTrip,
-    batteryVoltage: resolvedVolt
+    fuelBars: resolvedBars,
+    fuelLevelPercent: resolvedPct,
+    fuelLitersRemaining: resolvedLiters,
+    estimatedRangeKm: resolvedRange
   };
 }
 
