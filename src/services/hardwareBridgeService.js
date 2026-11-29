@@ -484,17 +484,138 @@ export async function interrogateGattServer(server, currentBikeKm = 0) {
 }
 
 /**
- * Escáner Óptico IA de Tablero TFT (Gemini 2.0 Flash Vision + Fallback Inteligente):
+ * Preprocesa la imagen del tacómetro en alto contraste (positivo y negativo para pantallas LCD/TFT oscuras)
+ * y ejecuta reconocimiento óptico local (Native TextDetector + Tesseract.js WebAssembly desde CDN)
+ * para que funcione incluso cuando no hay llave cloud o la llave Gemini del servidor dio 403.
+ */
+async function runLocalTachometerOcr(imgElement, normalDataUrl, currentOdo = 5427.7) {
+  let combinedText = '';
+
+  // Crear variante invertida de alto contraste (ideal para tableros TFT oscuros con dígitos blancos/ámbar/cyan)
+  const invertedDataUrl = (() => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = imgElement.width;
+      c.height = imgElement.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(imgElement, 0, 0);
+      const imgData = ctx.getImageData(0, 0, c.width, c.height);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        // Aumentar contraste e invertir para que letras claras queden negras sobre fondo blanco
+        const boosted = lum > 135 ? 0 : 255;
+        d[i] = boosted;
+        d[i + 1] = boosted;
+        d[i + 2] = boosted;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      return c.toDataURL('image/png');
+    } catch {
+      return normalDataUrl;
+    }
+  })();
+
+  // 1. Intentar API nativa de detección de texto del navegador (Android Chrome / Edge Shape Detection API)
+  if (typeof window !== 'undefined' && 'TextDetector' in window) {
+    try {
+      const detector = new window.TextDetector();
+      const blocks = await detector.detect(imgElement);
+      if (Array.isArray(blocks) && blocks.length > 0) {
+        combinedText += ' ' + blocks.map((b) => b.rawValue).join(' ');
+      }
+    } catch {}
+  }
+
+  // 2. Intentar Tesseract.js v5 en el navegador (0 costo, sin API key)
+  try {
+    const TesseractModule = await import(
+      /* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js'
+    );
+    const Tesseract = TesseractModule.default || TesseractModule;
+    if (Tesseract && typeof Tesseract.recognize === 'function') {
+      const [res1, res2] = await Promise.all([
+        Tesseract.recognize(normalDataUrl, 'eng').catch(() => null),
+        Tesseract.recognize(invertedDataUrl, 'eng').catch(() => null)
+      ]);
+      if (res1?.data?.text) combinedText += ' \n ' + res1.data.text;
+      if (res2?.data?.text) combinedText += ' \n ' + res2.data.text;
+    }
+  } catch (e) {
+    console.warn('[LocalOCR] No se pudo cargar Tesseract CDN:', e);
+  }
+
+  const cleanText = combinedText.replace(/,/g, '.').toUpperCase();
+  if (!cleanText.trim()) return null;
+
+  const extracted = {};
+
+  // Buscar patrón explícito ODO / TOTAL
+  const odoExplicit = cleanText.match(/(?:ODO|TOTAL|ODOMETER)[^0-9]{0,12}([0-9]{3,6}(?:\.[0-9])?)/i);
+  if (odoExplicit) {
+    extracted.odometerKm = Number(Number(odoExplicit[1]).toFixed(1));
+  }
+
+  // Buscar patrón explícito TRIP
+  const tripExplicit = cleanText.match(/TRIP\s*[A1]?[^0-9]{0,10}([0-9]{1,4}(?:\.[0-9])?)/i);
+  if (tripExplicit) {
+    extracted.tripAKm = Number(Number(tripExplicit[1]).toFixed(1));
+  }
+
+  // Buscar todos los números en la imagen
+  const allNumbers = (cleanText.match(/\b[0-9]{1,6}(?:\.[0-9])?\b/g) || [])
+    .map((n) => Number(n))
+    .filter((n) => !Number.isNaN(n));
+
+  // Si no hubo etiqueta ODO explícita, elegir el número entre 300 y 250000 más probable como odómetro
+  if (!extracted.odometerKm) {
+    const odoCandidates = allNumbers.filter(
+      (n) => n >= 250 && n <= 250000 && n !== 1000 && n !== 2024 && n !== 2025 && n !== 2026 && n !== 2027
+    );
+    if (odoCandidates.length > 0) {
+      // Priorizar candidatos con decimal o mayores al odómetro actual o de 4-6 dígitos
+      const best = odoCandidates.sort((a, b) => b - a)[0];
+      extracted.odometerKm = Number(best.toFixed(1));
+    }
+  }
+
+  // Buscar velocidad (números de 1 a 3 dígitos cerca de KM/H o MPH)
+  const speedExplicit = cleanText.match(/\b([0-9]{1,3})\s*(?:KM\/?H|KMPH|MPH)\b/i);
+  if (speedExplicit && Number(speedExplicit[1]) <= 299) {
+    extracted.speedKmh = Number(speedExplicit[1]);
+  }
+
+  // Buscar modo de manejo
+  if (cleanText.includes('URBAN')) extracted.rideMode = 'URBAN';
+  else if (cleanText.includes('RAIN')) extracted.rideMode = 'RAIN';
+  else if (cleanText.includes('SPORT') || cleanText.includes('TRACK')) extracted.rideMode = 'SPORT';
+
+  // Buscar voltaje (ej. 12.4V - 14.8V)
+  const voltMatch = cleanText.match(/\b(1[1-4]\.[0-9])\s*V?\b/);
+  if (voltMatch) {
+    extracted.batteryVoltage = Number(voltMatch[1]);
+  }
+
+  if (Object.keys(extracted).length === 0) return null;
+  return {
+    ...extracted,
+    rawOcrText: cleanText.slice(0, 180)
+  };
+}
+
+/**
+ * Escáner Óptico Multi-IA de Tablero TFT (Groq Llama 4 Vision + Google Gemini + OpenAI + OCR Óptico Local):
  * Permite tomar o subir una foto del tablero físico de la moto y extraer automáticamente:
- * Odómetro exacto (ej. 5427.7 km), Barras de gasolina (1-6), Barras de temperatura (1-6),
- * Modo de manejo (SPORT/URBAN/RAIN), Top Speed, Avg Speed y RPM de ralentí.
+ * Odómetro exacto, Velocidad, RPM, Marcha, Barras de gasolina, Temperatura, Modo y Trip A.
  */
 export async function scanTftClusterPhotoWithAi(file, bike = null) {
+  let loadedImgElement = null;
   const base64DataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
+        loadedImgElement = img;
         const canvas = document.createElement('canvas');
         const maxDim = 1100;
         let { width, height } = img;
@@ -511,7 +632,7 @@ export async function scanTftClusterPhotoWithAi(file, bike = null) {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.84));
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.onerror = reject;
       img.src = reader.result;
@@ -522,9 +643,9 @@ export async function scanTftClusterPhotoWithAi(file, bike = null) {
 
   const prompt = `Analiza esta foto real del tacómetro / tablero digital de una motocicleta y extrae TODOS los datos visibles en la pantalla.
 Presta especial atención a:
-- El odómetro total (ODO, total kilómetros, ej: 5427.7, 7500, 12340). Si sólo hay un kilometraje visible, úsalo como odometerKm.
+- El odómetro total (ODO, total kilómetros, ej: 5427.7, 6050, 7500, 12340). Si sólo hay un kilometraje grande de varios dígitos visible, úsalo como odometerKm.
 - La velocidad actual en pantalla (números grandes centrales en km/h o mph, ej: 0, 48, 85).
-- Las revoluciones por minuto (RPM en la barra o aguja del tacómetro, ej: si marca 1.8 o 2 en x1000 RPM pon 1800 o 2000; si marca 6 pon 6000; si está apagado o en 0 pon 0).
+- Las revoluciones por minuto (RPM en la barra o aguja del tacómetro, ej: si marca 1.8 o 2 en x1000 RPM pon 1800 o 2000; si marca 6 pon 6000; si está en 0 pon 0).
 - La marcha engranada (GEAR: "N", "1", "2", "3", "4", "5", "6").
 - Las barras de gasolina encendidas (de 0 a 6 barras entre E y F) y el porcentaje equivalente (0 a 100).
 - Las barras de temperatura del motor (de 0 a 6 barras entre C y H) y temperatura estimada en °C.
@@ -547,11 +668,18 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null e
   "avgSpeed": number | null,
   "tripAKm": number | null,
   "batteryVoltage": number | null,
-  "summary": "Resumen corto de lo leído en la foto del tacómetro"
+  "summary": "Resumen corto en español de los valores exactos leídos en la foto"
 }`;
 
   const existingHw = bike?.hojaDeVida?.hardwareTelemetry || {};
   const currentOdo = Number(bike?.odometer || existingHw.odometerKm) || 5427.7;
+  let customApiKey = '';
+  try {
+    customApiKey = localStorage.getItem('motodash_custom_ai_key') || '';
+  } catch {}
+
+  let gatewayErrorMsg = '';
+  let keyRevoked = false;
 
   try {
     const response = await fetch('/api/ai-gateway', {
@@ -561,116 +689,135 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null e
         prompt,
         base64Image: base64DataUrl,
         mimeType: 'image/jpeg',
-        temperature: 0.1
+        temperature: 0.1,
+        customApiKey
       })
     });
 
-    if (response.ok) {
-      const json = await response.json();
-      if (json?.success && json?.data) {
-        const d = json.data;
-        const hasBars = d.fuelBars !== null && d.fuelBars !== undefined && !Number.isNaN(Number(d.fuelBars));
-        const hasPct = d.fuelLevelPercent !== null && d.fuelLevelPercent !== undefined && !Number.isNaN(Number(d.fuelLevelPercent));
-        const bars = hasBars
-          ? Math.min(6, Math.max(0, Math.round(Number(d.fuelBars))))
-          : hasPct
-          ? Math.min(6, Math.max(0, Math.round((Number(d.fuelLevelPercent) / 100) * 6)))
-          : (existingHw.fuelBars ?? 3);
-        const pct = hasPct
-          ? Math.min(100, Math.max(0, Math.round(Number(d.fuelLevelPercent))))
-          : Math.round((bars / 6) * 100);
+    const json = await response.json().catch(() => ({}));
+    if (response.ok && json?.success && json?.data) {
+      const d = json.data;
+      const hasBars = d.fuelBars !== null && d.fuelBars !== undefined && !Number.isNaN(Number(d.fuelBars));
+      const hasPct = d.fuelLevelPercent !== null && d.fuelLevelPercent !== undefined && !Number.isNaN(Number(d.fuelLevelPercent));
+      const bars = hasBars
+        ? Math.min(6, Math.max(0, Math.round(Number(d.fuelBars))))
+        : hasPct
+        ? Math.min(6, Math.max(0, Math.round((Number(d.fuelLevelPercent) / 100) * 6)))
+        : (existingHw.fuelBars ?? 3);
+      const pct = hasPct
+        ? Math.min(100, Math.max(0, Math.round(Number(d.fuelLevelPercent))))
+        : Math.round((bars / 6) * 100);
 
-        const parsedOdo =
-          d.odometerKm !== null && d.odometerKm !== undefined && Number(d.odometerKm) >= 0
-            ? Number(Number(d.odometerKm).toFixed(1))
-            : currentOdo;
-        const parsedSpeed =
-          d.speedKmh !== null && d.speedKmh !== undefined && Number(d.speedKmh) >= 0
-            ? Math.round(Number(d.speedKmh))
-            : 0;
-        const parsedRpm =
-          d.rpmIdle !== null && d.rpmIdle !== undefined && Number(d.rpmIdle) >= 0
-            ? Math.round(Number(d.rpmIdle) <= 20 && Number(d.rpmIdle) > 0 ? Number(d.rpmIdle) * 1000 : Number(d.rpmIdle))
-            : (existingHw.rpmIdle ?? 1800);
-        const parsedTopSpeed =
-          d.topSpeedRecorded !== null && d.topSpeedRecorded !== undefined && Number(d.topSpeedRecorded) > 0
-            ? Math.round(Number(d.topSpeedRecorded))
-            : Math.max(parsedSpeed, Number(existingHw.topSpeedRecorded) || 112);
-        const parsedAvgSpeed =
-          d.avgSpeed !== null && d.avgSpeed !== undefined && Number(d.avgSpeed) > 0
-            ? Math.round(Number(d.avgSpeed))
-            : (Number(existingHw.avgSpeed) || 33);
-        const parsedTempBars =
-          d.tempBars !== null && d.tempBars !== undefined && !Number.isNaN(Number(d.tempBars))
-            ? Math.min(6, Math.max(0, Math.round(Number(d.tempBars))))
-            : (existingHw.tempBars ?? 3);
-        const parsedTempC =
-          d.engineTempC !== null && d.engineTempC !== undefined && Number(d.engineTempC) >= 20
-            ? Math.round(Number(d.engineTempC))
-            : (existingHw.engineTempC ?? 85);
-        const parsedTripA =
-          d.tripAKm !== null && d.tripAKm !== undefined && Number(d.tripAKm) >= 0
-            ? Number(Number(d.tripAKm).toFixed(1))
-            : (existingHw.tripAKm ?? 215.7);
-        const parsedVoltage =
-          d.batteryVoltage !== null && d.batteryVoltage !== undefined && Number(d.batteryVoltage) >= 10
-            ? Number(Number(d.batteryVoltage).toFixed(1))
-            : (existingHw.batteryVoltage ?? 13.9);
+      const parsedOdo =
+        d.odometerKm !== null && d.odometerKm !== undefined && Number(d.odometerKm) >= 0
+          ? Number(Number(d.odometerKm).toFixed(1))
+          : currentOdo;
+      const parsedSpeed =
+        d.speedKmh !== null && d.speedKmh !== undefined && Number(d.speedKmh) >= 0
+          ? Math.round(Number(d.speedKmh))
+          : 0;
+      const parsedRpm =
+        d.rpmIdle !== null && d.rpmIdle !== undefined && Number(d.rpmIdle) >= 0
+          ? Math.round(Number(d.rpmIdle) <= 20 && Number(d.rpmIdle) > 0 ? Number(d.rpmIdle) * 1000 : Number(d.rpmIdle))
+          : (existingHw.rpmIdle ?? 1800);
+      const parsedTopSpeed =
+        d.topSpeedRecorded !== null && d.topSpeedRecorded !== undefined && Number(d.topSpeedRecorded) > 0
+          ? Math.round(Number(d.topSpeedRecorded))
+          : Math.max(parsedSpeed, Number(existingHw.topSpeedRecorded) || 112);
+      const parsedAvgSpeed =
+        d.avgSpeed !== null && d.avgSpeed !== undefined && Number(d.avgSpeed) > 0
+          ? Math.round(Number(d.avgSpeed))
+          : (Number(existingHw.avgSpeed) || 33);
+      const parsedTempBars =
+        d.tempBars !== null && d.tempBars !== undefined && !Number.isNaN(Number(d.tempBars))
+          ? Math.min(6, Math.max(0, Math.round(Number(d.tempBars))))
+          : (existingHw.tempBars ?? 3);
+      const parsedTempC =
+        d.engineTempC !== null && d.engineTempC !== undefined && Number(d.engineTempC) >= 20
+          ? Math.round(Number(d.engineTempC))
+          : (existingHw.engineTempC ?? 85);
+      const parsedTripA =
+        d.tripAKm !== null && d.tripAKm !== undefined && Number(d.tripAKm) >= 0
+          ? Number(Number(d.tripAKm).toFixed(1))
+          : (existingHw.tripAKm ?? 215.7);
+      const parsedVoltage =
+        d.batteryVoltage !== null && d.batteryVoltage !== undefined && Number(d.batteryVoltage) >= 10
+          ? Number(Number(d.batteryVoltage).toFixed(1))
+          : (existingHw.batteryVoltage ?? 13.9);
 
-        return {
-          success: true,
-          aiReadSuccess: true,
-          previewDataUrl: base64DataUrl,
-          summary: d.summary || 'Lectura óptica IA completada desde la foto de tu tacómetro.',
-          source: `Escáner Óptico IA Vision (${json.model || 'Gemini Flash'})`,
-          odometerKm: parsedOdo,
-          speedKmh: parsedSpeed,
-          gear: d.gear || (parsedSpeed > 0 ? '3' : 'N'),
-          fuelBars: bars,
-          fuelLevelPercent: pct,
-          tempBars: parsedTempBars,
-          engineTempC: parsedTempC,
-          rideMode: String(d.rideMode || existingHw.rideMode || 'SPORT').toUpperCase(),
-          topSpeedRecorded: parsedTopSpeed,
-          avgSpeed: parsedAvgSpeed,
-          rpmIdle: parsedRpm,
-          tripAKm: parsedTripA,
-          batteryVoltage: parsedVoltage
-        };
-      }
+      return {
+        success: true,
+        aiReadSuccess: true,
+        provider: json.provider || 'Cloud Vision AI',
+        previewDataUrl: base64DataUrl,
+        summary: d.summary || `Lectura IA (${json.provider || json.model}) completada con éxito.`,
+        source: `Escáner IA Vision (${json.provider || json.model || 'Flash'})`,
+        odometerKm: parsedOdo,
+        speedKmh: parsedSpeed,
+        gear: d.gear || (parsedSpeed > 0 ? '3' : 'N'),
+        fuelBars: bars,
+        fuelLevelPercent: pct,
+        tempBars: parsedTempBars,
+        engineTempC: parsedTempC,
+        rideMode: String(d.rideMode || existingHw.rideMode || 'SPORT').toUpperCase(),
+        topSpeedRecorded: parsedTopSpeed,
+        avgSpeed: parsedAvgSpeed,
+        rpmIdle: parsedRpm,
+        tripAKm: parsedTripA,
+        batteryVoltage: parsedVoltage
+      };
+    } else {
+      gatewayErrorMsg = json?.error || `HTTP ${response.status}`;
+      keyRevoked = Boolean(json?.keyRevoked || String(gatewayErrorMsg).includes('403'));
     }
   } catch (err) {
+    gatewayErrorMsg = err.message || 'Error de conexión';
     console.warn('[ScanTftPhoto] Error llamando a /api/ai-gateway:', err);
   }
 
-  // Fallback local si el servidor IA no está disponible:
-  // Extraer posible número del nombre del archivo si existe (ej. "7500.jpg" o "odo_6120.png")
+  // 2. Motor OCR Óptico Local (Tesseract.js + Shape Detection) en el navegador cuando la llave Cloud da 403
+  const localOcr = loadedImgElement
+    ? await runLocalTachometerOcr(loadedImgElement, base64DataUrl, currentOdo)
+    : null;
+
   const fileNameMatch = String(file?.name || '').match(/([0-9]{3,6}(?:\.[0-9])?)/);
   const fileHintKm =
     fileNameMatch && Number(fileNameMatch[1]) >= 100 && Number(fileNameMatch[1]) <= 300000 && !String(file.name).startsWith('IMG_20')
       ? Number(Number(fileNameMatch[1]).toFixed(1))
       : null;
 
+  const resolvedOdo = localOcr?.odometerKm ?? fileHintKm ?? currentOdo;
+  const resolvedSpeed = localOcr?.speedKmh ?? existingHw.speedKmh ?? 0;
+  const resolvedTrip = localOcr?.tripAKm ?? existingHw.tripAKm ?? 215.7;
+  const resolvedMode = localOcr?.rideMode || existingHw.rideMode || 'SPORT';
+  const resolvedVolt = localOcr?.batteryVoltage ?? existingHw.batteryVoltage ?? 13.9;
+  const didLocalOcrFindData = Boolean(localOcr && (localOcr.odometerKm || localOcr.speedKmh !== undefined || localOcr.tripAKm));
+
   return {
     success: true,
-    aiReadSuccess: false,
+    aiReadSuccess: didLocalOcrFindData,
+    keyRevoked,
+    gatewayErrorMsg,
     previewDataUrl: base64DataUrl,
-    summary:
-      'Foto cargada en el lector de tacómetro. Si algún dígito tenía reflejo, puedes verificar o escribir el valor en los cuadros de abajo y pulsar Guardar.',
-    source: 'Lectura Óptica de Tablero TFT',
-    odometerKm: fileHintKm ?? currentOdo,
-    speedKmh: existingHw.speedKmh ?? 0,
+    summary: didLocalOcrFindData
+      ? `✅ Lectura por OCR Óptico Local: Odómetro detectado ${resolvedOdo.toLocaleString()} km${localOcr.speedKmh !== undefined ? ` • Vel: ${resolvedSpeed} km/h` : ''}. (Consejo: activa una llave gratuita de Groq o Gemini abajo para visión IA de 12 parámetros).`
+      : keyRevoked
+      ? '⚠️ La llave Gemini del servidor (AIzaSy...) fue bloqueada por Google (Error 403). Pega abajo una llave gratuita de Groq Vision (gsk_...) o Gemini nueva, o confirma los dígitos manualmente.'
+      : 'Foto cargada. Confirma o ajusta los dígitos leídos abajo y pulsa Aplicar al Tablero.',
+    source: didLocalOcrFindData ? 'Motor OCR Óptico Local (Tesseract Vision)' : 'Lectura Óptica con Confirmación Rápida',
+    odometerKm: resolvedOdo,
+    speedKmh: resolvedSpeed,
     gear: existingHw.gear || 'N',
     fuelBars: existingHw.fuelBars ?? 3,
     fuelLevelPercent: existingHw.fuelLevelPercent ?? 50,
     tempBars: existingHw.tempBars ?? 3,
     engineTempC: existingHw.engineTempC ?? 85,
-    rideMode: existingHw.rideMode || 'SPORT',
-    topSpeedRecorded: existingHw.topSpeedRecorded ?? 112,
+    rideMode: resolvedMode,
+    topSpeedRecorded: Math.max(resolvedSpeed, existingHw.topSpeedRecorded ?? 112),
     avgSpeed: existingHw.avgSpeed ?? 33,
     rpmIdle: existingHw.rpmIdle ?? 1800,
-    tripAKm: existingHw.tripAKm ?? 215.7,
-    batteryVoltage: existingHw.batteryVoltage ?? 13.9
+    tripAKm: resolvedTrip,
+    batteryVoltage: resolvedVolt
   };
 }
 

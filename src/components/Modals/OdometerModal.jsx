@@ -29,6 +29,14 @@ export default function OdometerModal({
   const [fuelUnit, setFuelUnit] = useState(defaultFuelCfg.unit); // 'gal' | 'L'
   const [isScanningPhoto, setIsScanningPhoto] = useState(false);
   const [scannedClusterData, setScannedClusterData] = useState(null);
+  const [showAiKeyInput, setShowAiKeyInput] = useState(false);
+  const [customAiKey, setCustomAiKey] = useState(() => {
+    try {
+      return localStorage.getItem('motodash_custom_ai_key') || '';
+    } catch {
+      return '';
+    }
+  });
   const photoInputRef = useRef(null);
 
   // Campos de Tanqueo (en Galones para Colombia/Perú/Ecuador/EE.UU./Centroamérica, o Litros para México/España/Chile/Argentina/Brasil)
@@ -239,38 +247,142 @@ export default function OdometerModal({
 
           {/* Campo Central: Kilometraje Actual de la Moto + Escáner de Foto del Tacómetro IA */}
           <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 text-center space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-[11px] font-mono uppercase tracking-widest text-neutral-400 text-left">
                 Kilometraje Exacto en el Tacómetro de tu Moto
               </label>
-              <button
-                type="button"
-                onClick={() => photoInputRef.current?.click()}
-                disabled={isScanningPhoto}
-                className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-[11px] flex items-center gap-1.5 shadow transition flex-shrink-0"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>{isScanningPhoto ? 'Leyendo Foto...' : '📸 Leer Foto Tacómetro IA'}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAiKeyInput(!showAiKeyInput)}
+                  className="px-2 py-1.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-amber-500/40 text-amber-300 font-mono font-bold text-[10px] transition"
+                  title="Configurar llave IA Vision (Groq Gratis gsk_... o Gemini AIza...)"
+                >
+                  🔑 {customAiKey ? 'IA Activa' : 'Llave IA'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={isScanningPhoto}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-[11px] flex items-center gap-1.5 shadow transition flex-shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{isScanningPhoto ? 'Analizando Foto...' : '📸 Leer Foto Tacómetro IA'}</span>
+                </button>
+              </div>
             </div>
 
-            {scannedClusterData && (
-              <div className="p-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/40 flex items-center gap-2.5 text-left text-[11px] font-mono">
-                {scannedClusterData.previewDataUrl && (
-                  <img
-                    src={scannedClusterData.previewDataUrl}
-                    alt="Tacómetro"
-                    className="w-16 h-12 object-cover rounded-lg border border-emerald-400/50 flex-shrink-0"
+            {(showAiKeyInput || scannedClusterData?.keyRevoked) && (
+              <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 text-left space-y-2 text-[11px] font-mono">
+                <p className="text-amber-300 font-bold leading-snug">
+                  ⚡ Motor Multi-IA Vision (Soporta Groq Llama 4 Vision GRATIS, Google Gemini 2.5 o OpenAI):
+                </p>
+                <p className="text-[10px] text-neutral-300 leading-relaxed">
+                  La llave Gemini anterior del servidor fue bloqueada por Google (Error 403). Pega aquí una llave gratuita de{' '}
+                  <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="text-cyan-400 underline font-bold">
+                    Groq Cloud (gsk_...)
+                  </a>{' '}
+                  o una nueva de{' '}
+                  <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-amber-400 underline font-bold">
+                    Google AI Studio (AIza...)
+                  </a>{' '}
+                  para lectura IA instantánea:
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={customAiKey}
+                    onChange={(e) => {
+                      const val = e.target.value.trim();
+                      setCustomAiKey(val);
+                      try {
+                        localStorage.setItem('motodash_custom_ai_key', val);
+                      } catch {}
+                    }}
+                    placeholder="Pega tu llave gsk_... (Groq) o AIzaSy... (Gemini)"
+                    className="flex-1 bg-neutral-900 border border-amber-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white"
                   />
-                )}
-                <div className="flex-1">
-                  <span className="text-emerald-300 font-bold flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    Foto leída: ODO {scannedClusterData.odometerKm} KM • Gasolina {scannedClusterData.fuelBars}/6 ({scannedClusterData.fuelLevelPercent}%) • {scannedClusterData.rpmIdle} RPM
-                  </span>
-                  <span className="text-[10px] text-neutral-400 block">
-                    Al guardar se actualizarán también las barras de gasolina, RPM y velocidades leídas de la foto.
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAiKeyInput(false)}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 text-black font-bold text-xs"
+                  >
+                    Listo
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {scannedClusterData && (
+              <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40 space-y-2.5 text-left text-[11px] font-mono">
+                <div className="flex items-center gap-2.5">
+                  {scannedClusterData.previewDataUrl && (
+                    <img
+                      src={scannedClusterData.previewDataUrl}
+                      alt="Tacómetro"
+                      className="w-20 h-14 object-cover rounded-lg border border-emerald-400/50 flex-shrink-0"
+                    />
+                  )}
+                  <div className="flex-1">
+                    <span className="text-emerald-300 font-bold flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                      <span>{scannedClusterData.source}</span>
+                    </span>
+                    <span className="text-[10px] text-neutral-300 block mt-0.5">
+                      {scannedClusterData.summary}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Controles rápidos editables de los datos de la foto */}
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-500/20">
+                  <div>
+                    <label className="text-[9px] text-neutral-400 uppercase block">Velocidad Foto (km/h)</label>
+                    <input
+                      type="number"
+                      value={scannedClusterData.speedKmh ?? 0}
+                      onChange={(e) =>
+                        setScannedClusterData((prev) => ({
+                          ...prev,
+                          speedKmh: Math.max(0, Number(e.target.value) || 0)
+                        }))
+                      }
+                      className="w-full bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs font-bold text-cyan-300 mt-0.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9px] text-neutral-400 uppercase block">RPM Tacómetro</label>
+                    <input
+                      type="number"
+                      step="100"
+                      value={scannedClusterData.rpmIdle ?? 1800}
+                      onChange={(e) =>
+                        setScannedClusterData((prev) => ({
+                          ...prev,
+                          rpmIdle: Math.max(0, Number(e.target.value) || 0)
+                        }))
+                      }
+                      className="w-full bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs font-bold text-amber-300 mt-0.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9px] text-neutral-400 uppercase block">Gasolina (0-6 Barras)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="6"
+                      value={scannedClusterData.fuelBars ?? 3}
+                      onChange={(e) => {
+                        const bars = Math.min(6, Math.max(0, Number(e.target.value) || 0));
+                        setScannedClusterData((prev) => ({
+                          ...prev,
+                          fuelBars: bars,
+                          fuelLevelPercent: Math.round((bars / 6) * 100)
+                        }));
+                      }}
+                      className="w-full bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-xs font-bold text-emerald-300 mt-0.5"
+                    />
+                  </div>
                 </div>
               </div>
             )}
