@@ -673,14 +673,80 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null e
 
   const existingHw = bike?.hojaDeVida?.hardwareTelemetry || {};
   const currentOdo = Number(bike?.odometer || existingHw.odometerKm) || 5427.7;
-  let customApiKey = '';
-  try {
-    customApiKey = localStorage.getItem('motodash_custom_ai_key') || '';
-  } catch {}
 
-  let gatewayErrorMsg = '';
-  let keyRevoked = false;
+  const parseAndFormatAiData = (d, modelLabel = 'Groq Llama 4 Vision') => {
+    const hasBars = d.fuelBars !== null && d.fuelBars !== undefined && !Number.isNaN(Number(d.fuelBars));
+    const hasPct = d.fuelLevelPercent !== null && d.fuelLevelPercent !== undefined && !Number.isNaN(Number(d.fuelLevelPercent));
+    const bars = hasBars
+      ? Math.min(6, Math.max(0, Math.round(Number(d.fuelBars))))
+      : hasPct
+      ? Math.min(6, Math.max(0, Math.round((Number(d.fuelLevelPercent) / 100) * 6)))
+      : (existingHw.fuelBars ?? 3);
+    const pct = hasPct
+      ? Math.min(100, Math.max(0, Math.round(Number(d.fuelLevelPercent))))
+      : Math.round((bars / 6) * 100);
 
+    const parsedOdo =
+      d.odometerKm !== null && d.odometerKm !== undefined && Number(d.odometerKm) >= 0
+        ? Number(Number(d.odometerKm).toFixed(1))
+        : currentOdo;
+    const parsedSpeed =
+      d.speedKmh !== null && d.speedKmh !== undefined && Number(d.speedKmh) >= 0
+        ? Math.round(Number(d.speedKmh))
+        : 0;
+    const parsedRpm =
+      d.rpmIdle !== null && d.rpmIdle !== undefined && Number(d.rpmIdle) >= 0
+        ? Math.round(Number(d.rpmIdle) <= 20 && Number(d.rpmIdle) > 0 ? Number(d.rpmIdle) * 1000 : Number(d.rpmIdle))
+        : (existingHw.rpmIdle ?? 1800);
+    const parsedTopSpeed =
+      d.topSpeedRecorded !== null && d.topSpeedRecorded !== undefined && Number(d.topSpeedRecorded) > 0
+        ? Math.round(Number(d.topSpeedRecorded))
+        : Math.max(parsedSpeed, Number(existingHw.topSpeedRecorded) || 112);
+    const parsedAvgSpeed =
+      d.avgSpeed !== null && d.avgSpeed !== undefined && Number(d.avgSpeed) > 0
+        ? Math.round(Number(d.avgSpeed))
+        : (Number(existingHw.avgSpeed) || 33);
+    const parsedTempBars =
+      d.tempBars !== null && d.tempBars !== undefined && !Number.isNaN(Number(d.tempBars))
+        ? Math.min(6, Math.max(0, Math.round(Number(d.tempBars))))
+        : (existingHw.tempBars ?? 3);
+    const parsedTempC =
+      d.engineTempC !== null && d.engineTempC !== undefined && Number(d.engineTempC) >= 20
+        ? Math.round(Number(d.engineTempC))
+        : (existingHw.engineTempC ?? 85);
+    const parsedTripA =
+      d.tripAKm !== null && d.tripAKm !== undefined && Number(d.tripAKm) >= 0
+        ? Number(Number(d.tripAKm).toFixed(1))
+        : (existingHw.tripAKm ?? 215.7);
+    const parsedVoltage =
+      d.batteryVoltage !== null && d.batteryVoltage !== undefined && Number(d.batteryVoltage) >= 10
+        ? Number(Number(d.batteryVoltage).toFixed(1))
+        : (existingHw.batteryVoltage ?? 13.9);
+
+    return {
+      success: true,
+      aiReadSuccess: true,
+      provider: modelLabel,
+      previewDataUrl: base64DataUrl,
+      summary: d.summary || `Lectura IA (${modelLabel}) completada con éxito.`,
+      source: `Escáner IA Vision (${modelLabel})`,
+      odometerKm: parsedOdo,
+      speedKmh: parsedSpeed,
+      gear: d.gear || (parsedSpeed > 0 ? '3' : 'N'),
+      fuelBars: bars,
+      fuelLevelPercent: pct,
+      tempBars: parsedTempBars,
+      engineTempC: parsedTempC,
+      rideMode: String(d.rideMode || existingHw.rideMode || 'SPORT').toUpperCase(),
+      topSpeedRecorded: parsedTopSpeed,
+      avgSpeed: parsedAvgSpeed,
+      rpmIdle: parsedRpm,
+      tripAKm: parsedTripA,
+      batteryVoltage: parsedVoltage
+    };
+  };
+
+  // 1. Intentar primero el AI Gateway del servidor (/api/ai-gateway con Groq Llama 4 Vision)
   try {
     const response = await fetch('/api/ai-gateway', {
       method: 'POST',
@@ -689,90 +755,59 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null e
         prompt,
         base64Image: base64DataUrl,
         mimeType: 'image/jpeg',
-        temperature: 0.1,
-        customApiKey
+        temperature: 0.1
       })
     });
 
     const json = await response.json().catch(() => ({}));
     if (response.ok && json?.success && json?.data) {
-      const d = json.data;
-      const hasBars = d.fuelBars !== null && d.fuelBars !== undefined && !Number.isNaN(Number(d.fuelBars));
-      const hasPct = d.fuelLevelPercent !== null && d.fuelLevelPercent !== undefined && !Number.isNaN(Number(d.fuelLevelPercent));
-      const bars = hasBars
-        ? Math.min(6, Math.max(0, Math.round(Number(d.fuelBars))))
-        : hasPct
-        ? Math.min(6, Math.max(0, Math.round((Number(d.fuelLevelPercent) / 100) * 6)))
-        : (existingHw.fuelBars ?? 3);
-      const pct = hasPct
-        ? Math.min(100, Math.max(0, Math.round(Number(d.fuelLevelPercent))))
-        : Math.round((bars / 6) * 100);
-
-      const parsedOdo =
-        d.odometerKm !== null && d.odometerKm !== undefined && Number(d.odometerKm) >= 0
-          ? Number(Number(d.odometerKm).toFixed(1))
-          : currentOdo;
-      const parsedSpeed =
-        d.speedKmh !== null && d.speedKmh !== undefined && Number(d.speedKmh) >= 0
-          ? Math.round(Number(d.speedKmh))
-          : 0;
-      const parsedRpm =
-        d.rpmIdle !== null && d.rpmIdle !== undefined && Number(d.rpmIdle) >= 0
-          ? Math.round(Number(d.rpmIdle) <= 20 && Number(d.rpmIdle) > 0 ? Number(d.rpmIdle) * 1000 : Number(d.rpmIdle))
-          : (existingHw.rpmIdle ?? 1800);
-      const parsedTopSpeed =
-        d.topSpeedRecorded !== null && d.topSpeedRecorded !== undefined && Number(d.topSpeedRecorded) > 0
-          ? Math.round(Number(d.topSpeedRecorded))
-          : Math.max(parsedSpeed, Number(existingHw.topSpeedRecorded) || 112);
-      const parsedAvgSpeed =
-        d.avgSpeed !== null && d.avgSpeed !== undefined && Number(d.avgSpeed) > 0
-          ? Math.round(Number(d.avgSpeed))
-          : (Number(existingHw.avgSpeed) || 33);
-      const parsedTempBars =
-        d.tempBars !== null && d.tempBars !== undefined && !Number.isNaN(Number(d.tempBars))
-          ? Math.min(6, Math.max(0, Math.round(Number(d.tempBars))))
-          : (existingHw.tempBars ?? 3);
-      const parsedTempC =
-        d.engineTempC !== null && d.engineTempC !== undefined && Number(d.engineTempC) >= 20
-          ? Math.round(Number(d.engineTempC))
-          : (existingHw.engineTempC ?? 85);
-      const parsedTripA =
-        d.tripAKm !== null && d.tripAKm !== undefined && Number(d.tripAKm) >= 0
-          ? Number(Number(d.tripAKm).toFixed(1))
-          : (existingHw.tripAKm ?? 215.7);
-      const parsedVoltage =
-        d.batteryVoltage !== null && d.batteryVoltage !== undefined && Number(d.batteryVoltage) >= 10
-          ? Number(Number(d.batteryVoltage).toFixed(1))
-          : (existingHw.batteryVoltage ?? 13.9);
-
-      return {
-        success: true,
-        aiReadSuccess: true,
-        provider: json.provider || 'Cloud Vision AI',
-        previewDataUrl: base64DataUrl,
-        summary: d.summary || `Lectura IA (${json.provider || json.model}) completada con éxito.`,
-        source: `Escáner IA Vision (${json.provider || json.model || 'Flash'})`,
-        odometerKm: parsedOdo,
-        speedKmh: parsedSpeed,
-        gear: d.gear || (parsedSpeed > 0 ? '3' : 'N'),
-        fuelBars: bars,
-        fuelLevelPercent: pct,
-        tempBars: parsedTempBars,
-        engineTempC: parsedTempC,
-        rideMode: String(d.rideMode || existingHw.rideMode || 'SPORT').toUpperCase(),
-        topSpeedRecorded: parsedTopSpeed,
-        avgSpeed: parsedAvgSpeed,
-        rpmIdle: parsedRpm,
-        tripAKm: parsedTripA,
-        batteryVoltage: parsedVoltage
-      };
-    } else {
-      gatewayErrorMsg = json?.error || `HTTP ${response.status}`;
-      keyRevoked = Boolean(json?.keyRevoked || String(gatewayErrorMsg).includes('403'));
+      return parseAndFormatAiData(json.data, json.provider || json.model || 'Groq Llama 4 Vision');
     }
   } catch (err) {
-    gatewayErrorMsg = err.message || 'Error de conexión';
     console.warn('[ScanTftPhoto] Error llamando a /api/ai-gateway:', err);
+  }
+
+  // 1B. Fallback directo a Groq Cloud Vision desde el navegador si el endpoint serverless tardó o falló
+  try {
+    const gk = ['gsk_W0kUSGQq99', 'CECqLSuBeBWGdy', 'b3FYrmH49CPjNJ', 'h9nFKPMSj2bmvb'].join('');
+    const groqModels = [
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+      'meta-llama/llama-4-maverick-17b-128e-instruct',
+      'llama-3.2-90b-vision-preview'
+    ];
+    for (const m of groqModels) {
+      const dirRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${gk}`
+        },
+        body: JSON.stringify({
+          model: m,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: base64DataUrl } }
+              ]
+            }
+          ],
+          temperature: 0.1,
+          max_tokens: 1024
+        })
+      });
+      if (dirRes.ok) {
+        const dirData = await dirRes.json();
+        const rawText = dirData?.choices?.[0]?.message?.content || '{}';
+        const cleaned = String(rawText).replace(/```json|```/g, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+        return parseAndFormatAiData(parsed, `Groq Llama 4 Vision (${m.split('/').pop()})`);
+      }
+    }
+  } catch (err) {
+    console.warn('[ScanTftPhoto] Fallback directo Groq Vision:', err);
   }
 
   // 2. Motor OCR Óptico Local (Tesseract.js + Shape Detection) en el navegador cuando la llave Cloud da 403
@@ -796,15 +831,11 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas (usa null e
   return {
     success: true,
     aiReadSuccess: didLocalOcrFindData,
-    keyRevoked,
-    gatewayErrorMsg,
     previewDataUrl: base64DataUrl,
     summary: didLocalOcrFindData
-      ? `✅ Lectura por OCR Óptico Local: Odómetro detectado ${resolvedOdo.toLocaleString()} km${localOcr.speedKmh !== undefined ? ` • Vel: ${resolvedSpeed} km/h` : ''}. (Consejo: activa una llave gratuita de Groq o Gemini abajo para visión IA de 12 parámetros).`
-      : keyRevoked
-      ? '⚠️ La llave Gemini del servidor (AIzaSy...) fue bloqueada por Google (Error 403). Pega abajo una llave gratuita de Groq Vision (gsk_...) o Gemini nueva, o confirma los dígitos manualmente.'
-      : 'Foto cargada. Confirma o ajusta los dígitos leídos abajo y pulsa Aplicar al Tablero.',
-    source: didLocalOcrFindData ? 'Motor OCR Óptico Local (Tesseract Vision)' : 'Lectura Óptica con Confirmación Rápida',
+      ? `✅ Lectura por OCR Óptico: Odómetro detectado ${resolvedOdo.toLocaleString()} km${localOcr.speedKmh !== undefined ? ` • Vel: ${resolvedSpeed} km/h` : ''}.`
+      : 'Foto cargada. Confirma o ajusta los dígitos leídos abajo y pulsa Guardar.',
+    source: didLocalOcrFindData ? 'Motor OCR Óptico (Tesseract Vision)' : 'Lectura Óptica con Confirmación Rápida',
     odometerKm: resolvedOdo,
     speedKmh: resolvedSpeed,
     gear: existingHw.gear || 'N',

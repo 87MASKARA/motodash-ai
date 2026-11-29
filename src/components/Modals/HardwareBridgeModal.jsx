@@ -62,14 +62,6 @@ export default function HardwareBridgeModal({
   const tankCap = Number(bike?.config?.telemetrySpecs?.tankCapacityLiters) || 12;
   const [scannedPhotoPreview, setScannedPhotoPreview] = useState(existingHw.lastPhotoPreview || '');
   const [scannedSummary, setScannedSummary] = useState('');
-  const [showAiKeyBox, setShowAiKeyBox] = useState(false);
-  const [customAiKey, setCustomAiKey] = useState(() => {
-    try {
-      return localStorage.getItem('motodash_custom_ai_key') || '';
-    } catch {
-      return '';
-    }
-  });
 
   const resolveInitialOdo = () => {
     const raw = Number(bike?.odometer ?? existingHw.odometerKm) || 5427.7;
@@ -348,9 +340,6 @@ export default function HardwareBridgeModal({
         setLiveParams(nextParams);
 
         if (!scanned.aiReadSuccess) {
-          if (scanned.keyRevoked) {
-            setShowAiKeyBox(true);
-          }
           setWarningMsg(
             scanned.summary ||
               '📸 Foto del tacómetro cargada. Verifica o ajusta abajo el Odómetro, RPM o Barras de Gasolina y pulsa "Guardar Datos de Pantalla TFT".'
@@ -569,15 +558,6 @@ export default function HardwareBridgeModal({
 
                   <button
                     type="button"
-                    onClick={() => setShowAiKeyBox(!showAiKeyBox)}
-                    className="px-2.5 py-2 bg-neutral-900 hover:bg-neutral-800 border border-amber-500/40 text-amber-300 font-mono font-bold text-xs rounded-xl transition flex items-center gap-1"
-                    title="Configurar llave IA Vision (Groq Llama 4 Gratis / Gemini / OpenAI)"
-                  >
-                    <span>🔑 {customAiKey ? 'IA Configurada' : 'Llave IA'}</span>
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={() => photoInputRef.current?.click()}
                     disabled={isScanningPhoto}
                     className="px-3 py-2 bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-xs rounded-xl shadow-md transition flex items-center gap-1.5"
@@ -587,46 +567,6 @@ export default function HardwareBridgeModal({
                   </button>
                 </div>
               </div>
-
-              {showAiKeyBox && (
-                <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 space-y-2 text-xs font-mono">
-                  <span className="text-amber-300 font-bold block">
-                    ⚡ Conectar Motor Multi-IA Vision (Groq Llama 4 Gratis • Google Gemini • OpenAI):
-                  </span>
-                  <p className="text-[11px] text-neutral-300">
-                    Si la llave Gemini del servidor dio error 403, pega aquí una llave gratuita de{' '}
-                    <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="text-cyan-400 underline font-bold">
-                      Groq Cloud (gsk_...)
-                    </a>{' '}
-                    o una nueva de{' '}
-                    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-amber-400 underline font-bold">
-                      Google AI Studio (AIza...)
-                    </a>:
-                  </p>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={customAiKey}
-                      onChange={(e) => {
-                        const val = e.target.value.trim();
-                        setCustomAiKey(val);
-                        try {
-                          localStorage.setItem('motodash_custom_ai_key', val);
-                        } catch {}
-                      }}
-                      placeholder="Pega tu llave gsk_... (Groq) o AIzaSy... (Gemini)"
-                      className="flex-1 bg-neutral-900 border border-amber-500/50 rounded-xl px-3 py-1.5 text-xs text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAiKeyBox(false)}
-                      className="px-3 py-1.5 rounded-xl bg-amber-500 text-black font-bold text-xs"
-                    >
-                      Guardar
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] font-mono">
                 <div className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800">
