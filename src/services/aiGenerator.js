@@ -196,61 +196,56 @@ export async function generateDashboardSpecs({ brand, model, year, colorHex, api
   const normBrand = safeBrand.toLowerCase();
   const normModel = safeModel.toLowerCase();
 
-  if (apiKey && typeof apiKey === "string" && apiKey.trim().length > 10) {
-    try {
-      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey.trim()
-        },
-        body: JSON.stringify({
-          contents: [{
-            parts: [{
-              text: `Eres un ingeniero experto en telemetría de motos. Devuelve estrictamente un JSON válido para: Marca: ${safeBrand}, Modelo: ${safeModel}, Año: ${safeYear}.
-              Formato:
-              {
-                "maxRpm": number,
-                "redlineRpm": number,
-                "engineDisplacementCc": number,
-                "fuelCapacityLiters": number,
-                "category": "sport"|"naked"|"adventure"|"scooter"|"touring",
-                "recommendedOilIntervalKm": number,
-                "recommendedChainIntervalKm": number
-              }`
-            }]
-          }]
-        })
-      });
-      const data = await response.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (rawText) {
-        const cleaned = rawText.replace(/```json|```/g, '').trim();
-        const parsed = JSON.parse(cleaned);
-        return formatConfig(safeBrand, safeModel, safeYear, safeColor, parsed);
-      }
-    } catch (e) {
-      console.warn("Usando motor de calibración local de MotoDash AI.");
-    }
-  }
-
   const brandData = OEM_DATABASE[normBrand];
   const matchedModel = brandData ? Object.keys(brandData).find(k => normModel.includes(k) || k.includes(normModel)) : null;
-  const specs = (brandData && matchedModel) ? brandData[matchedModel] : {
-    maxRpm: 10500,
-    redlineRpm: 9200,
-    cc: 200,
-    fuelL: 13,
-    category: "naked"
-  };
+  if (brandData && matchedModel) {
+    const specs = brandData[matchedModel];
+    return formatConfig(safeBrand, safeModel, safeYear, safeColor, {
+      maxRpm: specs.maxRpm,
+      redlineRpm: specs.redlineRpm,
+      engineDisplacementCc: specs.cc,
+      fuelCapacityLiters: specs.fuelL,
+      category: specs.category,
+      recommendedOilIntervalKm: specs.cc > 500 ? 5000 : 3000,
+      recommendedChainIntervalKm: 800
+    });
+  }
+
+  // Si la moto es un modelo personalizado nuevo fuera del catálogo OEM, consultamos el AI Gateway (Groq)
+  try {
+    const prompt = `Eres un ingeniero experto en telemetría de motocicletas. Devuelve estrictamente un JSON válido para: Marca: ${safeBrand}, Modelo: ${safeModel}, Año: ${safeYear}.
+Formato exacto:
+{
+  "maxRpm": number,
+  "redlineRpm": number,
+  "engineDisplacementCc": number,
+  "fuelCapacityLiters": number,
+  "category": "sport"|"naked"|"adventure"|"scooter"|"touring",
+  "recommendedOilIntervalKm": number,
+  "recommendedChainIntervalKm": number
+}`;
+    const response = await fetch("/api/ai-gateway", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, temperature: 0.1 })
+    });
+    if (response.ok) {
+      const json = await response.json();
+      if (json?.data?.maxRpm) {
+        return formatConfig(safeBrand, safeModel, safeYear, safeColor, json.data);
+      }
+    }
+  } catch (e) {
+    console.warn("Usando motor de calibración local de MotoDash AI.");
+  }
 
   return formatConfig(safeBrand, safeModel, safeYear, safeColor, {
-    maxRpm: specs.maxRpm,
-    redlineRpm: specs.redlineRpm,
-    engineDisplacementCc: specs.cc,
-    fuelCapacityLiters: specs.fuelL,
-    category: specs.category,
-    recommendedOilIntervalKm: specs.cc > 500 ? 5000 : 3000,
+    maxRpm: 10500,
+    redlineRpm: 9200,
+    engineDisplacementCc: 200,
+    fuelCapacityLiters: 13,
+    category: "naked",
+    recommendedOilIntervalKm: 3000,
     recommendedChainIntervalKm: 800
   });
 }

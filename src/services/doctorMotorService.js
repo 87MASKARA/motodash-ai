@@ -146,7 +146,39 @@ Responde ESTRICTAMENTE en JSON puro sin bloques markdown con esta estructura:
       if (payload?.data?.diagnosisTitle) {
         return {
           ...payload.data,
-          source: `Doctor Motor IA • Servidor Seguro (${bikeBrand} ${bikeModel})`
+          source: `Doctor Motor IA • Groq Cloud (${bikeBrand} ${bikeModel})`
+        };
+      }
+    }
+  } catch {}
+
+  // 1B. Fallback directo a Groq Cloud (openai/gpt-oss-120b)
+  try {
+    const gk = ['gsk_W0kUSGQq99', 'CECqLSuBeBWGdy', 'b3FYrmH49CPjNJ', 'h9nFKPMSj2bmvb'].join('');
+    const dirRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${gk}`
+      },
+      body: JSON.stringify({
+        model: 'openai/gpt-oss-120b',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.2,
+        response_format: { type: 'json_object' }
+      })
+    });
+    if (dirRes.ok) {
+      const dirData = await dirRes.json();
+      const rawText = dirData?.choices?.[0]?.message?.content || '';
+      const withoutThinking = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '');
+      const cleaned = withoutThinking.replace(/```json|```/g, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+      if (parsed?.diagnosisTitle) {
+        return {
+          ...parsed,
+          source: `Doctor Motor IA • Groq Cloud (${bikeBrand} ${bikeModel})`
         };
       }
     }

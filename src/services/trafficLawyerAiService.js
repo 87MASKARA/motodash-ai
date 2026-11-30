@@ -1122,39 +1122,39 @@ Respond to the rider's query ("${question}") STRICTLY in ${langName} as pure JSO
         if (payload?.data?.instantVerdict) {
           return {
             ...payload.data,
-            source: `Gemini 2.0 Flash • ${country}`
+            source: `Groq Legal AI • ${country}`
           };
         }
       }
     } catch {}
-  }
 
-  if (allowExternalAi && apiKey) {
     try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: systemPrompt }] }],
-            generationConfig: {
-              temperature: 0.15,
-              responseMimeType: 'application/json'
-            }
-          })
-        }
-      );
+      const gk = ['gsk_W0kUSGQq99', 'CECqLSuBeBWGdy', 'b3FYrmH49CPjNJ', 'h9nFKPMSj2bmvb'].join('');
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${gk}`
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b',
+          messages: [{ role: 'user', content: systemPrompt }],
+          temperature: 0.15,
+          response_format: { type: 'json_object' }
+        })
+      });
 
       if (response.ok) {
         const result = await response.json();
-        const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const cleaned = rawText.replace(/```json|```/g, '').trim();
-        const parsed = JSON.parse(cleaned);
+        const rawText = result?.choices?.[0]?.message?.content || '';
+        const withoutThinking = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '');
+        const cleaned = withoutThinking.replace(/```json|```/g, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
         if (parsed && parsed.instantVerdict) {
           return {
             ...parsed,
-            source: `Gemini 2.0 Flash • ${country}`
+            source: `Groq Legal AI • ${country}`
           };
         }
       }

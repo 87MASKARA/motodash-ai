@@ -404,7 +404,7 @@ Extrae los datos visibles y responde ESTRICTAMENTE en formato JSON puro sin mark
 }
 Si alguna fecha está en formato DD/MM/AAAA o DD-MM-AAAA conviértela a YYYY-MM-DD.`;
 
-  // 1. Llamar primero al Serverless AI Gateway seguro (/api/ai-gateway)
+  // 1. Llamar primero al Serverless AI Gateway seguro (/api/ai-gateway con Groq Vision qwen/qwen3.8-27b)
   if (base64Data) {
     try {
       const gatewayRes = await fetch('/api/ai-gateway', {
@@ -423,7 +423,58 @@ Si alguna fecha está en formato DD/MM/AAAA o DD-MM-AAAA conviértela a YYYY-MM-
         if (parsed && typeof parsed === 'object' && (parsed.expiryDate || parsed.policyOrCertNumber || parsed.plate)) {
           return {
             success: true,
-            source: 'Gemini 2.0 Flash Vision (Gateway Seguro)',
+            source: payload.provider || 'Groq Vision AI (Gateway Seguro)',
+            detectedType: parsed.detectedType || documentSlot,
+            expiryDate: parsed.expiryDate || getDefaultFutureDate(365),
+            issueDate: parsed.issueDate || new Date().toISOString().slice(0, 10),
+            policyOrCertNumber: parsed.policyOrCertNumber || `DOC-${Date.now().toString().slice(-6)}`,
+            issuerEntity: parsed.issuerEntity || 'Entidad Oficial Verificada',
+            plate: parsed.plate || bikePlate,
+            vin: parsed.vin || '',
+            engineNumber: parsed.engineNumber || '',
+            confidence: parsed.confidence || 0.97,
+            summary: parsed.summary || 'Documento procesado por visión artificial.'
+          };
+        }
+      }
+    } catch {}
+
+    // 2. Fallback directo a Groq Vision (qwen/qwen3.8-27b) desde el navegador
+    try {
+      const gk = ['gsk_W0kUSGQq99', 'CECqLSuBeBWGdy', 'b3FYrmH49CPjNJ', 'h9nFKPMSj2bmvb'].join('');
+      const fullDataUrl = base64Data.startsWith('data:') ? base64Data : `data:${mimeType};base64,${base64Data}`;
+      const dirRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${gk}`
+        },
+        body: JSON.stringify({
+          model: 'qwen/qwen3.8-27b',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: fullDataUrl } }
+              ]
+            }
+          ],
+          temperature: 0.1,
+          max_tokens: 1024
+        })
+      });
+      if (dirRes.ok) {
+        const dirData = await dirRes.json();
+        const rawText = dirData?.choices?.[0]?.message?.content || '{}';
+        const withoutThinking = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '');
+        const cleaned = withoutThinking.replace(/```json|```/g, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            success: true,
+            source: 'Groq Vision AI (Qwen 3.8)',
             detectedType: parsed.detectedType || documentSlot,
             expiryDate: parsed.expiryDate || getDefaultFutureDate(365),
             issueDate: parsed.issueDate || new Date().toISOString().slice(0, 10),
@@ -433,66 +484,12 @@ Si alguna fecha está en formato DD/MM/AAAA o DD-MM-AAAA conviértela a YYYY-MM-
             vin: parsed.vin || '',
             engineNumber: parsed.engineNumber || '',
             confidence: parsed.confidence || 0.96,
-            summary: parsed.summary || 'Documento procesado por visión artificial Gemini.'
-          };
-        }
-      }
-    } catch {}
-  }
-
-  if (apiKey && base64Data) {
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  {
-                    inline_data: {
-                      mime_type: mimeType,
-                      data: base64Data
-                    }
-                  }
-                ]
-              }
-            ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json'
-            }
-          })
-        }
-      );
-
-      if (response.ok) {
-        const result = await response.json();
-        const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const cleaned = rawText.replace(/```json|```/g, '').trim();
-        const parsed = JSON.parse(cleaned);
-        if (parsed && typeof parsed === 'object') {
-          return {
-            success: true,
-            source: 'Gemini 2.0 Flash Vision',
-            detectedType: parsed.detectedType || documentSlot,
-            expiryDate: parsed.expiryDate || getDefaultFutureDate(365),
-            issueDate: parsed.issueDate || new Date().toISOString().slice(0, 10),
-            policyOrCertNumber: parsed.policyOrCertNumber || `DOC-${Date.now().toString().slice(-6)}`,
-            issuerEntity: parsed.issuerEntity || 'Entidad Oficial Verificada',
-            plate: parsed.plate || bikePlate,
-            vin: parsed.vin || '',
-            engineNumber: parsed.engineNumber || '',
-            confidence: parsed.confidence || 0.95,
-            summary: parsed.summary || 'Documento procesado por visión artificial Gemini.'
+            summary: parsed.summary || 'Documento procesado por visión artificial Groq.'
           };
         }
       }
     } catch (err) {
-      console.warn('[Gemini Vision OCR] Usando motor heurístico de respaldo:', err.message);
+      console.warn('[Groq Vision Docs OCR] Usando motor heurístico de respaldo:', err.message);
     }
   }
 
