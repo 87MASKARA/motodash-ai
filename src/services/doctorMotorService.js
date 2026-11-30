@@ -99,15 +99,16 @@ export async function diagnoseMechanicalSymptomAI({
   bikeBrand = 'TVS',
   bikeModel = 'Apache RTR 160 4V FI NG',
   odometer = 5000,
-  lang = 'es'
+  lang = 'es',
+  base64Image = null
 }) {
   const isEn = lang === 'en';
   const prompt = isEn
     ? `You are "Doctor Motor AI", the master motorcycle mechanic of MotoDash AI specialized in ${bikeBrand} ${bikeModel} (${odometer} km).
-Analyze the rider's mechanical symptom or noise: "${symptom}".
+${base64Image ? 'Inspect the uploaded photo of the motorcycle part/fault (tire wear, spark plug, brake pad, chain, oil leak, or warning light) along with' : 'Analyze'} the rider's note: "${symptom || 'Visual inspection of uploaded motorcycle part photo'}".
 Return STRICTLY pure JSON without markdown blocks using this schema:
 {
-  "diagnosisTitle": "Exact likely mechanical cause",
+  "diagnosisTitle": "Exact likely mechanical cause or visual wear state",
   "urgencyLevel": "LOW RISK / MEDIUM CAUTION / CRITICAL — DO NOT RIDE",
   "canRideSafely": "Clear instruction on whether it is safe to ride to the shop",
   "estimatedCostCOP": "Fair repair price range in USD and COP so the rider doesn't get overcharged",
@@ -119,14 +120,14 @@ Return STRICTLY pure JSON without markdown blocks using this schema:
   ]
 }`
     : `Eres "Doctor Motor IA", el jefe de taller e ingeniero mecánico experto de MotoDash AI especializado en ${bikeBrand} ${bikeModel} (${odometer} km).
-Analiza el síntoma, ruido o falla que describe el piloto: "${symptom}".
+${base64Image ? 'Inspecciona visualmente la foto adjunta de la pieza o falla de la motocicleta (desgaste de llanta, color de bujía, pastilla de freno, cadena/kit de arrastre, fuga de aceite o testigo) junto con' : 'Analiza'} la nota del piloto: "${symptom || 'Inspección visual de pieza mecánica por foto'}".
 Responde ESTRICTAMENTE en JSON puro sin bloques markdown con esta estructura:
 {
-  "diagnosisTitle": "Causa mecánica más probable y exacta",
+  "diagnosisTitle": "Causa mecánica o estado de desgaste detectado en la foto",
   "urgencyLevel": "RIESGO BAJO / PRECAUCIÓN MEDIA / CRÍTICO — NO RODAR",
-  "canRideSafely": "Indica claramente si puede seguir rodando hasta el taller o si debe pedir grúa",
+  "canRideSafely": "Indica claramente si puede seguir rodando hasta el taller o si requiere cambio inmediato",
   "estimatedCostCOP": "Rango de precio justo estimado en COP y USD para que no lo engañen en el taller",
-  "technicalExplanation": "Explicación técnica clara adaptada a la ${bikeBrand} ${bikeModel}",
+  "technicalExplanation": "Explicación técnica detallada adaptada a la ${bikeBrand} ${bikeModel}",
   "mechanicChecklist": [
     "Paso 1 exacto para pedirle al mecánico que revise primero",
     "Paso 2 para evitar que le cobren repuestos innecesarios",
@@ -139,34 +140,57 @@ Responde ESTRICTAMENTE en JSON puro sin bloques markdown con esta estructura:
     const gatewayRes = await fetch('/api/ai-gateway', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, temperature: 0.2 })
+      body: JSON.stringify({
+        prompt,
+        base64Image: base64Image || undefined,
+        mimeType: 'image/jpeg',
+        temperature: 0.2
+      })
     });
     if (gatewayRes.ok) {
       const payload = await gatewayRes.json();
       if (payload?.data?.diagnosisTitle) {
         return {
           ...payload.data,
-          source: `Doctor Motor IA • Groq Cloud (${bikeBrand} ${bikeModel})`
+          photoPreview: base64Image,
+          source: `Doctor Motor IA • ${base64Image ? 'Visión Mecánica Groq' : 'Groq Cloud'} (${bikeBrand} ${bikeModel})`
         };
       }
     }
   } catch {}
 
-  // 1B. Fallback directo a Groq Cloud (openai/gpt-oss-120b)
+  // 1B. Fallback directo a Groq Cloud (qwen/qwen3.8-27b para foto o openai/gpt-oss-120b para texto)
   try {
     const gk = ['gsk_W0kUSGQq99', 'CECqLSuBeBWGdy', 'b3FYrmH49CPjNJ', 'h9nFKPMSj2bmvb'].join('');
+    const reqBody = base64Image
+      ? {
+          model: 'qwen/qwen3.8-27b',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: base64Image } }
+              ]
+            }
+          ],
+          temperature: 0.2,
+          max_tokens: 1024
+        }
+      : {
+          model: 'openai/gpt-oss-120b',
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.2,
+          response_format: { type: 'json_object' }
+        };
+
     const dirRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${gk}`
       },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.2,
-        response_format: { type: 'json_object' }
-      })
+      body: JSON.stringify(reqBody)
     });
     if (dirRes.ok) {
       const dirData = await dirRes.json();
@@ -178,7 +202,8 @@ Responde ESTRICTAMENTE en JSON puro sin bloques markdown con esta estructura:
       if (parsed?.diagnosisTitle) {
         return {
           ...parsed,
-          source: `Doctor Motor IA • Groq Cloud (${bikeBrand} ${bikeModel})`
+          photoPreview: base64Image,
+          source: `Doctor Motor IA • ${base64Image ? 'Visión Mecánica Groq' : 'Groq Cloud'} (${bikeBrand} ${bikeModel})`
         };
       }
     }

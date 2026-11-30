@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Play, Pause, Crown, Volume2, VolumeX, Maximize2, Minimize2,
   Warehouse, Eye, FileText, Gauge, Settings, Shield, Radar, Bluetooth,
   ShieldCheck, Users, Award, Bell, Scale, HeartPulse, Wrench, Flame, Moon, Monitor, Store,
-  Menu, ChevronRight, ChevronLeft, X
+  Menu, ChevronRight, ChevronLeft, Smartphone, X
 } from 'lucide-react';
 import { BrandLogo } from '../Common/BrandLogos';
 import SpeedometerWidget from './Widgets/SpeedometerWidget';
@@ -80,6 +80,28 @@ export default function DynamicDashboard({
   const [motoMallInitialTab, setMotoMallInitialTab] = useState('catalog');
   const [tftTheme, setTftTheme] = useState('street'); // 'street' | 'track' | 'stealth'
   const [isLeftMenuOpen, setIsLeftMenuOpen] = useState(false);
+  const [deferredPwaPrompt, setDeferredPwaPrompt] = useState(null);
+  const [isPwaGuideOpen, setIsPwaGuideOpen] = useState(false);
+
+  useEffect(() => {
+    const onBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredPwaPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    setIsLeftMenuOpen(false);
+    if (deferredPwaPrompt) {
+      deferredPwaPrompt.prompt();
+      await deferredPwaPrompt.userChoice.catch(() => null);
+      setDeferredPwaPrompt(null);
+    } else {
+      setIsPwaGuideOpen(true);
+    }
+  };
   const isVip = Boolean(
     userProfile?.plan === 'founder_vip' ||
     userProfile?.isLifetimeVip ||
@@ -761,8 +783,20 @@ export default function DynamicDashboard({
               </div>
             </div>
 
-            {/* PIE DEL MENÚ LATERAL: AJUSTES & PANEL FUNDADOR / PRO */}
+            {/* PIE DEL MENÚ LATERAL: INSTALAR APP PWA, AJUSTES & PANEL FUNDADOR / PRO */}
             <div className="pt-3 border-t border-neutral-800 space-y-2">
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                className="w-full px-3 py-2.5 rounded-xl text-xs font-racing font-bold bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-300 border border-emerald-500/50 flex items-center justify-between transition"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Smartphone className="w-4 h-4 text-emerald-400" />
+                  <span>{isEn ? '📲 Install App on Phone' : '📲 Instalar App en mi Celular'}</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -952,11 +986,15 @@ export default function DynamicDashboard({
 
           <RouteWidget 
             speed={rawSpeedKmh}
+            maxSpeed={displayMaxSpeed}
             heading={telemetry.heading || 0}
             isSimulating={telemetry.isSimulating}
             tripDistanceKm={effectiveTripKm}
             tripSeconds={telemetry.tripSeconds}
             avgSpeed={effectiveAvgSpeed}
+            odometer={odometer}
+            leanAngle={telemetry.leanAngle || 0}
+            bikeName={`${bikeIdentity.brand} ${bikeIdentity.model}`}
           />
 
           {/* Fila 3: Telemetría de Chasis & Odómetro Clickeable */}
@@ -1249,6 +1287,62 @@ export default function DynamicDashboard({
           </span>
         </button>
       </nav>
+
+      {/* MODAL INSTALAR APP EN MI CELULAR (PWA NATIVA ANDROID / IPHONE) */}
+      {isPwaGuideOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-neutral-900 border-2 border-emerald-500/50 rounded-3xl max-w-md w-full p-5 sm:p-6 text-white shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black font-racing uppercase text-white">
+                    📲 Instalar MotoDash AI en tu Celular
+                  </h3>
+                  <p className="text-[11px] font-mono text-neutral-400">
+                    App Nativa a Pantalla Completa • Funciona Offline en Retenes
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPwaGuideOpen(false)}
+                className="p-1.5 rounded-xl bg-neutral-800 text-neutral-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs font-mono">
+              <div className="p-3.5 rounded-2xl bg-neutral-950 border border-emerald-500/30 space-y-1">
+                <span className="text-emerald-400 font-bold block">🤖 En Android (Chrome / Edge / Samsung):</span>
+                <p className="text-neutral-300 text-[11px]">
+                  1. Toca el menú de los <strong>3 puntos (⋮)</strong> arriba a la derecha en tu navegador.<br />
+                  2. Selecciona <strong>"Instalar aplicación"</strong> o <strong>"Agregar a la pantalla principal"</strong>.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-neutral-950 border border-amber-500/30 space-y-1">
+                <span className="text-amber-400 font-bold block">🍎 En iPhone (Safari):</span>
+                <p className="text-neutral-300 text-[11px]">
+                  1. Toca el botón <strong>Compartir (⬆️)</strong> en la barra inferior de Safari.<br />
+                  2. Desliza hacia abajo y toca <strong>"Agregar a inicio" (Add to Home Screen)</strong>.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsPwaGuideOpen(false)}
+              className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-xs uppercase tracking-wider shadow-lg transition"
+            >
+              ¡Entendido!
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

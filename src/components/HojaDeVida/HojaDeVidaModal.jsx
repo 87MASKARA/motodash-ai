@@ -52,6 +52,7 @@ export default function HojaDeVidaModal({
 
   const { bikeIdentity, telemetrySpecs } = bikeConfig;
   const servicios = Array.isArray(hojaDeVida.servicios) ? hojaDeVida.servicios : [];
+  const tanqueos = Array.isArray(hojaDeVida.tanqueos) ? hojaDeVida.tanqueos : [];
 
   const getDaysRemaining = (dateStr) => {
     if (!dateStr) return null;
@@ -62,6 +63,11 @@ export default function HojaDeVidaModal({
   };
 
   const totalInvertido = servicios.reduce((acc, s) => acc + (Number(s.costo) || 0), 0);
+  const totalGasolina = tanqueos.reduce((acc, t) => acc + (Number(t.cost || t.costo) || 0), 0);
+  const totalGeneral = totalInvertido + totalGasolina;
+  const costoPorKm = Number(odometer) > 0 ? Math.round(totalGeneral / Math.max(1, Number(odometer))) : 0;
+  const pctTaller = totalGeneral > 0 ? Math.round((totalInvertido / totalGeneral) * 100) : 50;
+  const pctGasolina = totalGeneral > 0 ? 100 - pctTaller : 50;
 
   const handleSaveDocs = (e) => {
     e.preventDefault();
@@ -226,33 +232,61 @@ export default function HojaDeVidaModal({
           {/* TAB 1: SERVICIOS Y TALLER */}
           {activeTab === 'servicios' && (
             <div className="space-y-4">
-              {/* Tarjetas Resumen */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="bg-neutral-950/70 border border-neutral-800 p-4 rounded-2xl">
-                  <span className="text-[10px] font-mono text-neutral-400 uppercase block mb-1">
-                    Total Invertido en Mantenimiento
-                  </span>
-                  <div className="text-xl sm:text-2xl font-black font-telemetry text-emerald-400">
-                    ${totalInvertido.toLocaleString()} <span className="text-xs text-neutral-400 font-normal">{currency}</span>
-                  </div>
-                  <span className="text-[10px] text-neutral-500">Repuestos + Mano de Obra</span>
-                </div>
-
-                <div className="bg-neutral-950/70 border border-neutral-800 p-4 rounded-2xl flex flex-col justify-between">
+              {/* Tarjetas Resumen Financiero & Costo por Kilómetro */}
+              <div className="p-4 rounded-2xl bg-neutral-950/85 border border-amber-500/30 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-neutral-800">
                   <div>
-                    <span className="text-[10px] font-mono text-neutral-400 uppercase block mb-1">
-                      Última Intervención
+                    <span className="text-[10px] font-mono uppercase text-amber-400 font-bold block">
+                      📊 BALANCE FINANCIERO DE TU MOTO (GASOLINA VS. MANTENIMIENTO)
                     </span>
-                    <div className="text-sm font-bold text-neutral-200 truncate">
-                      {servicios[0]?.servicio || "Sin registros"}
+                    <div className="text-lg sm:text-xl font-black font-telemetry text-white mt-0.5">
+                      Inversión Total: ${totalGeneral.toLocaleString()} <span className="text-xs text-neutral-400 font-normal">{currency}</span>
                     </div>
                   </div>
+                  <div className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-right">
+                    <span className="text-[9px] font-mono uppercase text-amber-300 block">Costo por Km Rodado</span>
+                    <span className="text-sm font-black font-telemetry text-amber-400">
+                      ${costoPorKm.toLocaleString()} {currency}/km
+                    </span>
+                  </div>
+                </div>
+
+                {/* Barra Visual Comparativa Taller vs Gasolina */}
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-mono">
+                    <span className="text-emerald-400 font-bold">
+                      🔧 Taller & Repuestos: ${totalInvertido.toLocaleString()} ({pctTaller}%)
+                    </span>
+                    <span className="text-cyan-400 font-bold">
+                      ⛽ Gasolina ({tanqueos.length}): ${totalGasolina.toLocaleString()} ({pctGasolina}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-neutral-800 overflow-hidden flex">
+                    <div
+                      className="h-full bg-emerald-400 transition-all duration-500"
+                      style={{ width: `${pctTaller}%` }}
+                    />
+                    <div
+                      className="h-full bg-cyan-400 transition-all duration-500"
+                      style={{ width: `${pctGasolina}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   <button
                     onClick={() => onOpenOdometerModal && onOpenOdometerModal('service')}
-                    className="mt-2 text-xs font-racing font-bold text-black bg-amber-500 hover:bg-amber-400 py-1.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition"
+                    className="text-xs font-racing font-bold text-black bg-amber-500 hover:bg-amber-400 py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition shadow"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Registrar Mantenimiento</span>
+                    <span>📸 Registrar Servicio / Factura Taller IA</span>
+                  </button>
+                  <button
+                    onClick={() => onOpenOdometerModal && onOpenOdometerModal('fuel')}
+                    className="text-xs font-racing font-bold text-cyan-300 bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>⛽ Registrar Tanqueo / Recibo IA</span>
                   </button>
                 </div>
               </div>

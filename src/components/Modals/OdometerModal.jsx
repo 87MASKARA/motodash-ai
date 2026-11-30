@@ -2,7 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Gauge, Fuel, Wrench, X, Check, Globe2, Camera, CheckCircle2 } from 'lucide-react';
 import { COMPONENTES_DESGASTE_OFICIALES } from '../../services/maintenanceCatalog';
 import { BrandLogo } from '../Common/BrandLogos';
-import { scanTftClusterPhotoWithAi } from '../../services/hardwareBridgeService';
+import {
+  scanTftClusterPhotoWithAi,
+  scanReceiptOrInvoiceWithAi
+} from '../../services/hardwareBridgeService';
 import {
   COUNTRY_FUEL_UNITS,
   getCountryFuelConfig,
@@ -29,7 +32,10 @@ export default function OdometerModal({
   const [fuelUnit, setFuelUnit] = useState(defaultFuelCfg.unit); // 'gal' | 'L'
   const [isScanningPhoto, setIsScanningPhoto] = useState(false);
   const [scannedClusterData, setScannedClusterData] = useState(null);
+  const [isScanningReceipt, setIsScanningReceipt] = useState(false);
+  const [scannedReceiptInfo, setScannedReceiptInfo] = useState(null);
   const photoInputRef = useRef(null);
+  const receiptInputRef = useRef(null);
 
   // Campos de Tanqueo (en Galones para Colombia/Perú/Ecuador/EE.UU./Centroamérica, o Litros para México/España/Chile/Argentina/Brasil)
   const [fuelAmount, setFuelAmount] = useState(defaultFuelCfg.defaultRefuelAmount);
@@ -109,6 +115,48 @@ export default function OdometerModal({
     } finally {
       setIsScanningPhoto(false);
       if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
+
+  const handleScanReceipt = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsScanningReceipt(true);
+    try {
+      const mode = recordType === 'fuel' ? 'fuel' : 'service';
+      const scanned = await scanReceiptOrInvoiceWithAi(file, mode);
+      if (scanned) {
+        setScannedReceiptInfo(scanned);
+        if (scanned.odometerKm && Number(scanned.odometerKm) > 0) {
+          setKmInput(Number(scanned.odometerKm));
+        }
+        if (mode === 'fuel') {
+          if (scanned.detectedUnit === 'gal' || scanned.detectedUnit === 'L') {
+            setFuelUnit(scanned.detectedUnit);
+          }
+          if (scanned.fuelAmount && Number(scanned.fuelAmount) > 0) {
+            setFuelAmount(Number(scanned.fuelAmount));
+          }
+          if (scanned.fuelCost && Number(scanned.fuelCost) > 0) {
+            setFuelCost(Math.round(Number(scanned.fuelCost)));
+          }
+        } else {
+          if (scanned.componentKey && COMPONENTES_DESGASTE_OFICIALES[scanned.componentKey]) {
+            setSelectedComponentKey(scanned.componentKey);
+          }
+          if (scanned.sparePartBrand) setSparePartBrand(scanned.sparePartBrand);
+          if (scanned.workshopName) setWorkshopName(scanned.workshopName);
+          if (scanned.serviceCost && Number(scanned.serviceCost) > 0) {
+            setServiceCost(Math.round(Number(scanned.serviceCost)));
+          }
+          if (scanned.notes) setNotes(scanned.notes);
+        }
+      }
+    } catch (err) {
+      console.warn('Error escaneando recibo/factura:', err);
+    } finally {
+      setIsScanningReceipt(false);
+      if (receiptInputRef.current) receiptInputRef.current.value = '';
     }
   };
 
@@ -243,6 +291,13 @@ export default function OdometerModal({
             onChange={handleScanPhoto}
             className="hidden"
           />
+          <input
+            ref={receiptInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleScanReceipt}
+            className="hidden"
+          />
 
           {/* Campo Central: Kilometraje Actual de la Moto + Escáner de Foto del Tacómetro IA */}
           <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 text-center space-y-2.5">
@@ -342,6 +397,42 @@ export default function OdometerModal({
           {/* Opciones Específicas de Tanqueo con Unidad Oficial por País */}
           {recordType === 'fuel' && (
             <div className="space-y-3 p-4 bg-neutral-950/60 rounded-2xl border border-neutral-800/80">
+              {/* Escáner IA de Recibo de Gasolina o Pantalla del Surtidor */}
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-800">
+                <span className="text-[11px] font-mono text-emerald-300 font-bold">
+                  ⛽ Auto-llenar con Foto del Surtidor o Recibo:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => receiptInputRef.current?.click()}
+                  disabled={isScanningReceipt}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-[11px] flex items-center gap-1.5 shadow transition flex-shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{isScanningReceipt ? 'Leyendo Recibo...' : '📸 Leer Recibo Gasolina IA'}</span>
+                </button>
+              </div>
+
+              {scannedReceiptInfo && (
+                <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 flex items-center gap-2.5 text-[11px] font-mono">
+                  {scannedReceiptInfo.previewDataUrl && (
+                    <img
+                      src={scannedReceiptInfo.previewDataUrl}
+                      alt="Recibo Gasolina"
+                      className="w-12 h-12 object-cover rounded-lg border border-emerald-400/50 flex-shrink-0"
+                    />
+                  )}
+                  <div className="flex-1">
+                    <span className="text-emerald-300 font-bold block">
+                      ✅ {scannedReceiptInfo.provider || 'Groq Vision AI'}
+                    </span>
+                    <span className="text-neutral-300 text-[10px] block">
+                      {scannedReceiptInfo.summary}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Selector de País y Estándar Oficial de Estación de Servicio */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-neutral-800">
                 <div className="flex items-center gap-1.5 text-xs font-mono text-amber-300">
@@ -438,9 +529,45 @@ export default function OdometerModal({
             </div>
           )}
 
-          {/* Opciones Específicas de Servicio / Taller (17 componentes oficiales) */}
+          {/* Opciones Específicas de Servicio / Taller (24 componentes oficiales) */}
           {recordType === 'service' && (
-            <div className="space-y-3 p-4 bg-neutral-950/60 rounded-2xl border border-neutral-800/80 max-h-60 overflow-y-auto pr-1">
+            <div className="space-y-3 p-4 bg-neutral-950/60 rounded-2xl border border-neutral-800/80 max-h-72 overflow-y-auto pr-1">
+              {/* Escáner IA de Factura de Taller o Caja de Repuesto */}
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-800">
+                <span className="text-[11px] font-mono text-emerald-300 font-bold">
+                  🧾 Auto-llenar con Factura de Taller o Repuesto:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => receiptInputRef.current?.click()}
+                  disabled={isScanningReceipt}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-[11px] flex items-center gap-1.5 shadow transition flex-shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{isScanningReceipt ? 'Leyendo Factura...' : '📸 Leer Factura Taller IA'}</span>
+                </button>
+              </div>
+
+              {scannedReceiptInfo && (
+                <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 flex items-center gap-2.5 text-[11px] font-mono">
+                  {scannedReceiptInfo.previewDataUrl && (
+                    <img
+                      src={scannedReceiptInfo.previewDataUrl}
+                      alt="Factura Taller"
+                      className="w-12 h-12 object-cover rounded-lg border border-emerald-400/50 flex-shrink-0"
+                    />
+                  )}
+                  <div className="flex-1">
+                    <span className="text-emerald-300 font-bold block">
+                      ✅ {scannedReceiptInfo.provider || 'Groq Vision AI'}
+                    </span>
+                    <span className="text-neutral-300 text-[10px] block">
+                      {scannedReceiptInfo.summary}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="text-xs font-mono text-neutral-400 block mb-1">
                   Componente Oficial del Manual

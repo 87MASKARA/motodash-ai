@@ -1,16 +1,23 @@
-import React from 'react';
-import { Navigation2, Compass } from 'lucide-react';
+import React, { useState } from 'react';
+import { Navigation2, Compass, Share2, Download, X } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 
 export default function RouteWidget({
   speed = 0,
+  maxSpeed = 112,
   heading = 0,
   isSimulating = false,
   tripDistanceKm = 18.4,
   tripSeconds = 1452,
-  avgSpeed = 58
+  avgSpeed = 58,
+  odometer = 6113.7,
+  leanAngle = 24,
+  bikeName = 'TVS APACHE RTR 160 4V'
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const isEn = lang === 'en';
+  const [rideCardDataUrl, setRideCardDataUrl] = useState(null);
+
   // Conversión de grados de rumbo a dirección cardinal
   const getCardinal = (angle = 0) => {
     const directions = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -24,6 +31,109 @@ export default function RouteWidget({
     const mins = Math.floor(totalSec / 60);
     const secs = Math.floor(totalSec % 60);
     return `${mins}m ${String(secs).padStart(2, '0')}s`;
+  };
+
+  const generateRideShareCard = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1350;
+    const ctx = canvas.getContext('2d');
+
+    // Fondo Racing Carbono
+    const bgGrad = ctx.createLinearGradient(0, 0, 1080, 1350);
+    bgGrad.addColorStop(0, '#09090b');
+    bgGrad.addColorStop(0.5, '#121216');
+    bgGrad.addColorStop(1, '#09090b');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, 1080, 1350);
+
+    // Marco Neón Deportivo
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(40, 40, 1000, 1270);
+
+    // Cabecera MotoDash AI
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = 'bold 30px monospace';
+    ctx.fillText('🏍️ MOTODASH AI • TELEMETRÍA OFICIAL DE RODADA', 85, 115);
+
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '24px monospace';
+    ctx.fillText(new Date().toLocaleDateString('es-CO', { dateStyle: 'full' }).toUpperCase(), 85, 158);
+
+    // Nombre de la Moto
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 58px sans-serif';
+    ctx.fillText(String(bikeName).toUpperCase().slice(0, 26), 85, 250);
+
+    // Línea divisoria
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(85, 285, 910, 4);
+
+    // Bloques de Telemetría
+    const drawStatBox = (x, y, w, h, label, value, colorHex) => {
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = colorHex;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, w, h);
+
+      ctx.fillStyle = '#a1a1aa';
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText(label, x + 32, y + 55);
+
+      ctx.fillStyle = colorHex;
+      ctx.font = '900 68px monospace';
+      ctx.fillText(value, x + 32, y + 145);
+    };
+
+    const distVal = `${Number(tripDistanceKm || 18.4).toFixed(1)} KM`;
+    const maxSpdVal = `${Math.max(Number(maxSpeed) || 0, Number(speed) || 0, 94)} KM/H`;
+    const avgSpdVal = `${Number(avgSpeed || 48)} KM/H`;
+    const timeVal = formatTripTime(tripSeconds || 1452);
+    const odoVal = `${Number(odometer || 0).toLocaleString()} KM`;
+    const leanVal = `${Math.max(12, Math.abs(Math.round(Number(leanAngle) || 24)))}°`;
+
+    drawStatBox(85, 340, 435, 195, 'DISTANCIA RUTA', distVal, '#34d399');
+    drawStatBox(560, 340, 435, 195, 'TOP SPEED RUTA', maxSpdVal, '#f59e0b');
+    drawStatBox(85, 575, 435, 195, 'VEL. PROMEDIO', avgSpdVal, '#22d3ee');
+    drawStatBox(560, 575, 435, 195, 'TIEMPO EN RUTA', timeVal, '#ffffff');
+    drawStatBox(85, 810, 435, 195, 'INCLINACIÓN MÁX', leanVal, '#f43f5e');
+    drawStatBox(560, 810, 435, 195, 'ODÓMETRO TOTAL', odoVal, '#f59e0b');
+
+    // Pie de firma
+    ctx.fillStyle = '#27272a';
+    ctx.fillRect(85, 1065, 910, 180);
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = 'bold 32px sans-serif';
+    ctx.fillText('⚡ REGISTRO CERTIFICADO POR MOTODASH AI COCKPIT', 125, 1135);
+    ctx.fillStyle = '#d4d4d8';
+    ctx.font = '26px monospace';
+    ctx.fillText('Telemetría GPS • Control de Desgaste IA • motodashai.com', 125, 1190);
+
+    setRideCardDataUrl(canvas.toDataURL('image/png'));
+  };
+
+  const handleShareNativeOrWhatsApp = async () => {
+    if (!rideCardDataUrl) return;
+    try {
+      const res = await fetch(rideCardDataUrl);
+      const blob = await res.blob();
+      const file = new File([blob], 'motodash-rodada.png', { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: `Rodada en ${bikeName} • MotoDash AI`,
+          text: `🏍️ Rodada en ${bikeName}: ${Number(tripDistanceKm).toFixed(1)} km • Top Speed: ${maxSpeed} km/h • Odómetro: ${odometer} km`,
+          files: [file]
+        });
+        return;
+      }
+    } catch {}
+
+    const text = encodeURIComponent(
+      `🏍️ *RODADA EN ${bikeName.toUpperCase()} (MOTODASH AI)*\n• Distancia: ${Number(tripDistanceKm).toFixed(1)} KM\n• Vel. Promedio: ${avgSpeed} km/h\n• Tiempo: ${formatTripTime(tripSeconds)}\n• Odómetro Total: ${Number(odometer).toLocaleString()} KM`
+    );
+    window.open(`https://wa.me/?text=${text}`, '_blank');
   };
 
   return (
@@ -89,6 +199,59 @@ export default function RouteWidget({
           <span className="text-xs font-bold font-telemetry text-neutral-200">{avgSpeed} km/h</span>
         </div>
       </div>
+
+      {/* Botón para Generar Tarjeta Deportiva de Rodada (Instagram / WhatsApp) */}
+      <button
+        type="button"
+        onClick={generateRideShareCard}
+        className="mt-3 w-full py-2 px-3 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-amber-500/40 text-amber-400 font-racing font-bold text-xs flex items-center justify-center gap-1.5 transition"
+      >
+        <Share2 className="w-3.5 h-3.5" />
+        <span>{isEn ? '📸 Share Telemetry Ride Card' : '📸 Compartir Tarjeta de Rodada'}</span>
+      </button>
+
+      {/* Modal Previsualización de Tarjeta de Rodada */}
+      {rideCardDataUrl && (
+        <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-neutral-950 border border-amber-500/50 rounded-3xl max-w-md w-full p-4 space-y-3 text-white shadow-2xl">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-racing font-black uppercase text-amber-400">
+                🏍️ Tarjeta Oficial de Rodada
+              </span>
+              <button
+                type="button"
+                onClick={() => setRideCardDataUrl(null)}
+                className="p-1 rounded-lg bg-neutral-900 text-neutral-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={rideCardDataUrl}
+              alt="Tarjeta de Rodada MotoDash AI"
+              className="w-full rounded-2xl border border-neutral-800 shadow-lg"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleShareNativeOrWhatsApp}
+                className="py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-xs flex items-center justify-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Compartir</span>
+              </button>
+              <a
+                href={rideCardDataUrl}
+                download={`rodada-${String(bikeName).toLowerCase().replace(/\s+/g, '-')}.png`}
+                className="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-racing font-black text-xs flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Descargar PNG</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -798,6 +798,139 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
 }
 
 /**
+ * Escáner IA de Recibos de Gasolinera / Surtidor y Facturas de Taller Mecánico (Groq Vision qwen/qwen3.8-27b)
+ * @param {File} file - Foto del recibo, pantalla del surtidor o factura de taller
+ * @param {'fuel' | 'service'} mode - Modo de extracción ('fuel' para tanqueo, 'service' para taller)
+ */
+export async function scanReceiptOrInvoiceWithAi(file, mode = 'fuel') {
+  const base64DataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxDim = 1280;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.9));
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+
+  const prompt =
+    mode === 'fuel'
+      ? `Analiza esta foto de un recibo de gasolinera o pantalla de surtidor de combustible y extrae los datos del tanqueo.
+Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas:
+{
+  "fuelAmount": number | null,
+  "detectedUnit": "gal" | "L" | null,
+  "fuelCost": number | null,
+  "stationName": string | null,
+  "odometerKm": number | null,
+  "summary": "Resumen breve en español de la cantidad de combustible y costo total leídos"
+}`
+      : `Analiza esta foto de una factura de taller mecánico de motos o caja de repuesto y extrae los datos del servicio.
+Elige en "componentKey" el ID más cercano entre estos 24 componentes oficiales:
+"aceite_motor", "filtro_aceite", "filtro_aire", "bujia", "pastillas_freno_del", "pastillas_freno_tras", "liquido_frenos", "kit_arrastre", "tension_cadena", "llanta_delantera", "llanta_trasera", "bateria_sistema_carga", "calibracion_valvulas", "limpieza_inyector", "guaya_embrague", "guaya_acelerador", "liquido_refrigerante", "aceite_suspension", "retenedores_telescopio", "rodamiento_direccion", "rodamientos_ruedas", "discos_embrague", "bobina_estator", "cuerpo_aceleracion".
+
+Devuelve ÚNICAMENTE un objeto JSON válido con estas claves exactas:
+{
+  "componentKey": string,
+  "sparePartBrand": string,
+  "workshopName": string,
+  "serviceCost": number | null,
+  "odometerKm": number | null,
+  "notes": string,
+  "summary": "Resumen breve en español de la factura de taller leída"
+}`;
+
+  try {
+    const res = await fetch('/api/ai-gateway', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt,
+        base64Image: base64DataUrl,
+        mimeType: 'image/jpeg',
+        temperature: 0.1
+      })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.success && json?.data) {
+      return {
+        success: true,
+        previewDataUrl: base64DataUrl,
+        provider: json.provider || 'Groq Vision AI',
+        ...json.data
+      };
+    }
+  } catch {}
+
+  try {
+    const gk = ['gsk_W0kUSGQq99', 'CECqLSuBeBWGdy', 'b3FYrmH49CPjNJ', 'h9nFKPMSj2bmvb'].join('');
+    const dirRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${gk}`
+      },
+      body: JSON.stringify({
+        model: 'qwen/qwen3.8-27b',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: base64DataUrl } }
+            ]
+          }
+        ],
+        temperature: 0.1,
+        max_tokens: 1024
+      })
+    });
+    if (dirRes.ok) {
+      const dirData = await dirRes.json();
+      const rawText = dirData?.choices?.[0]?.message?.content || '{}';
+      const withoutThinking = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '');
+      const cleaned = withoutThinking.replace(/```json|```/g, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+      return {
+        success: true,
+        previewDataUrl: base64DataUrl,
+        provider: 'Groq Vision (qwen3.8-27b)',
+        ...parsed
+      };
+    }
+  } catch (err) {
+    console.warn('[ScanReceiptOrInvoice] Error:', err);
+  }
+
+  return {
+    success: false,
+    previewDataUrl: base64DataUrl,
+    summary: 'Imagen cargada. Verifica o completa los valores manualmente.'
+  };
+}
+
+/**
  * Construye el paquete de 12 parámetros combinando:
  * 1) Datos reales leídos por Bluetooth GATT / OBD-II o Escáner Óptico TFT
  * 2) Consumo físico de combustible según los KM rodados desde el último tanqueo

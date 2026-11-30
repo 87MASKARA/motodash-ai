@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Wrench,
   Sparkles,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   DollarSign,
   ShieldCheck,
+  Camera,
   X
 } from 'lucide-react';
 import {
@@ -27,6 +28,7 @@ export default function DoctorMotorModal({
   const [customSymptom, setCustomSymptom] = useState('');
   const [loading, setLoading] = useState(false);
   const [activeDiagnosis, setActiveDiagnosis] = useState(QUICK_MECHANICAL_SYMPTOMS[0]);
+  const partPhotoInputRef = useRef(null);
 
   if (!isOpen) return null;
 
@@ -54,6 +56,70 @@ export default function DoctorMotorModal({
       });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleInspectPartPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setLoading(true);
+    try {
+      const base64Image = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxDim = 1100;
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              if (width > height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', 0.85));
+          };
+          img.onerror = reject;
+          img.src = reader.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+
+      const symptomLabel =
+        customSymptom.trim() ||
+        (isEn
+          ? 'Visual inspection of uploaded part photo (wear, condition & safety)'
+          : 'Inspección visual de pieza mecánica por foto (desgaste, estado y seguridad)');
+
+      const result = await diagnoseMechanicalSymptomAI({
+        symptom: symptomLabel,
+        bikeBrand: identity.brand || 'TVS',
+        bikeModel: identity.model || 'Apache RTR 160 4V FI NG',
+        odometer,
+        lang,
+        base64Image
+      });
+
+      setActiveDiagnosis({
+        id: 'photo_diag',
+        symptom: symptomLabel,
+        ...result
+      });
+    } catch (err) {
+      console.warn('Error inspeccionando foto en Doctor Motor:', err);
+    } finally {
+      setLoading(false);
+      if (partPhotoInputRef.current) partPhotoInputRef.current.value = '';
     }
   };
 
@@ -91,13 +157,36 @@ export default function DoctorMotorModal({
           </button>
         </div>
 
-        {/* CONSULTA ABIERTA DE RUIDO O SÍNTOMA */}
-        <form onSubmit={handleAskDoctor} className="mt-4">
-          <label className="text-xs font-mono text-cyan-300 block mb-1.5">
-            {isEn
-              ? 'Describe the noise, vibration, or symptom your motorcycle is making:'
-              : 'Describe qué ruido, vibración o falla sientes en tu moto para saber qué tiene antes de ir al taller:'}
-          </label>
+        {/* CONSULTA ABIERTA DE RUIDO, SÍNTOMA O FOTO DE PIEZA MECÁNICA */}
+        <input
+          ref={partPhotoInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleInspectPartPhoto}
+          className="hidden"
+        />
+
+        <form onSubmit={handleAskDoctor} className="mt-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-mono text-cyan-300">
+              {isEn
+                ? 'Describe the noise, vibration, or upload a photo of the part:'
+                : 'Describe qué ruido o falla sientes, o sube una foto de la pieza (llanta, bujía, cadena, freno, fuga):'}
+            </label>
+            <button
+              type="button"
+              onClick={() => partPhotoInputRef.current?.click()}
+              disabled={loading}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-racing font-black text-xs flex items-center gap-1.5 shadow transition flex-shrink-0"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>
+                {loading
+                  ? (isEn ? 'Analyzing Photo...' : 'Analizando Foto...')
+                  : (isEn ? '📸 Diagnose Part Photo AI' : '📸 Diagnosticar Foto de Pieza IA')}
+              </span>
+            </button>
+          </div>
           <div className="flex gap-2">
             <input
               type="text"
@@ -161,13 +250,22 @@ export default function DoctorMotorModal({
         {/* RESULTADO DEL DIAGNÓSTICO MECÁNICO */}
         {activeDiagnosis && (
           <div className="mt-5 p-4 sm:p-5 rounded-2xl bg-neutral-900/95 border-2 border-cyan-500/40 space-y-4">
-            <div className="pb-3 border-b border-neutral-800">
-              <span className="text-[10px] font-mono uppercase text-cyan-400 font-bold block">
-                SÍNTOMA ANALIZADO ({activeDiagnosis.source || `Calibrado para ${bikeName}`}):
-              </span>
-              <h3 className="text-sm sm:text-base font-bold text-white mt-0.5">
-                "{activeDiagnosis.symptom}"
-              </h3>
+            <div className="pb-3 border-b border-neutral-800 flex flex-col sm:flex-row sm:items-center gap-3">
+              {activeDiagnosis.photoPreview && (
+                <img
+                  src={activeDiagnosis.photoPreview}
+                  alt="Pieza Inspeccionada"
+                  className="w-24 h-20 object-cover rounded-xl border border-emerald-400/50 flex-shrink-0"
+                />
+              )}
+              <div>
+                <span className="text-[10px] font-mono uppercase text-cyan-400 font-bold block">
+                  SÍNTOMA ANALIZADO ({activeDiagnosis.source || `Calibrado para ${bikeName}`}):
+                </span>
+                <h3 className="text-sm sm:text-base font-bold text-white mt-0.5">
+                  "{activeDiagnosis.symptom}"
+                </h3>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
