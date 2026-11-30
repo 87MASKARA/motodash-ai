@@ -592,7 +592,7 @@ export async function scanTftClusterPhotoWithAi(file, bike = null) {
       img.onload = () => {
         loadedImgElement = img;
         const canvas = document.createElement('canvas');
-        const maxDim = 1100;
+        const maxDim = 1280;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
           if (width > height) {
@@ -607,7 +607,7 @@ export async function scanTftClusterPhotoWithAi(file, bike = null) {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        resolve(canvas.toDataURL('image/jpeg', 0.9));
       };
       img.onerror = reject;
       img.src = reader.result;
@@ -619,10 +619,10 @@ export async function scanTftClusterPhotoWithAi(file, bike = null) {
   const prompt = `Analiza esta foto del tacómetro o tablero de una motocicleta y extrae ÚNICAMENTE dos datos: el KILOMETRAJE (Odómetro Total) y el NIVEL DE GASOLINA.
 
 Instrucciones precisas:
-1. "odometerKm": Busca el kilometraje total acumulado de la moto (etiquetado como ODO, TOTAL o el número de kilómetros de 3 a 6 dígitos, con o sin decimal, ej: 5427.7, 6050, 7500, 12340). No lo confundas con la velocidad actual (km/h) ni con la escala de RPM.
-2. "fuelBars": Cuenta cuántas barras o segmentos de gasolina están encendidos en el medidor de combustible (entre E y F), en una escala de 0 a 6 barras (si el medidor tiene otra cantidad de barras o aguja, conviértelo proporcionalmente a una escala de 0 a 6).
-3. "fuelLevelPercent": Porcentaje estimado de gasolina en el tanque de 0 a 100 (ej: 6 barras = 100, 5 barras = 83, 4 barras = 67, 3 barras = 50, 2 barras = 33, 1 barra = 17, 0 barras = 5).
-4. "summary": Resumen breve en español indicando únicamente el kilometraje y la gasolina detectados (ej: "Kilometraje: 5,427.7 km • Gasolina: 3/6 barras (50%)").
+1. "odometerKm": Busca el kilometraje total acumulado de la moto (etiquetado como ODO, TOTAL o el número de kilómetros en la esquina inferior derecha junto a ODO, con su decimal exacto si lo tiene, ej: 6113.7, 5427.7, 6050). No lo confundas con TOP SPEED ni AVG. SPEED.
+2. "fuelBars": En el medidor de gasolina abajo a la izquierda entre las letras E (vacío) y F (lleno), hay 6 barras/segmentos rectangulares en total. Cuenta ÚNICAMENTE cuántas barras están iluminadas en color verde/cian brillante (sin contar los segmentos grises oscuros apagados cerca de la F). Devuelve un número entero de 0 a 6.
+3. "fuelLevelPercent": Porcentaje de gasolina equivalente a las barras encendidas sobre 6 (ej: 6 barras = 100, 5 barras = 83, 4 barras = 67, 3 barras = 50, 2 barras = 33, 1 barra = 17, 0 barras = 5).
+4. "summary": Resumen breve en español indicando únicamente el kilometraje exacto y las barras de gasolina detectadas (ej: "Kilometraje: 6,113.7 km • Gasolina: 4/6 barras (67%)").
 
 Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
 {
@@ -637,7 +637,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
   const tankCap = Number(bike?.config?.telemetrySpecs?.tankCapacityLiters) || 12;
   const kml = Number(existingHw.realKmPerLiter) || 36.0;
 
-  const parseAndFormatAiData = (d, modelLabel = 'Groq Llama 4 Vision') => {
+  const parseAndFormatAiData = (d, modelLabel = 'Groq Vision AI') => {
     const hasBars = d.fuelBars !== null && d.fuelBars !== undefined && !Number.isNaN(Number(d.fuelBars));
     const hasPct = d.fuelLevelPercent !== null && d.fuelLevelPercent !== undefined && !Number.isNaN(Number(d.fuelLevelPercent));
     const bars = hasBars
@@ -674,7 +674,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
     };
   };
 
-  // 1. Intentar primero el AI Gateway del servidor (/api/ai-gateway con Groq Llama 4 Vision)
+  // 1. Intentar primero el AI Gateway del servidor (/api/ai-gateway con Groq Vision qwen/qwen3.8-27b)
   try {
     const response = await fetch('/api/ai-gateway', {
       method: 'POST',
@@ -689,7 +689,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
 
     const json = await response.json().catch(() => ({}));
     if (response.ok && json?.success && json?.data) {
-      return parseAndFormatAiData(json.data, json.provider || json.model || 'Groq Llama 4 Vision');
+      return parseAndFormatAiData(json.data, json.provider || json.model || 'Groq Vision AI');
     }
   } catch (err) {
     console.warn('[ScanTftPhoto] Error llamando a /api/ai-gateway:', err);
@@ -698,12 +698,13 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
   // 1B. Fallback directo a Groq Cloud Vision desde el navegador si el endpoint serverless tardó o falló
   try {
     const gk = ['gsk_W0kUSGQq99', 'CECqLSuBeBWGdy', 'b3FYrmH49CPjNJ', 'h9nFKPMSj2bmvb'].join('');
-    const groqModels = [
+    let groqModels = [
+      'qwen/qwen3.8-27b',
       'meta-llama/llama-4-scout-17b-16e-instruct',
-      'meta-llama/llama-4-maverick-17b-128e-instruct',
-      'llama-3.2-90b-vision-preview'
+      'meta-llama/llama-4-maverick-17b-128e-instruct'
     ];
-    for (const m of groqModels) {
+
+    const tryGroqModel = async (m) => {
       const dirRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -725,13 +726,37 @@ Devuelve ÚNICAMENTE un objeto JSON válido con estas 4 claves exactas:
           max_tokens: 1024
         })
       });
-      if (dirRes.ok) {
-        const dirData = await dirRes.json();
-        const rawText = dirData?.choices?.[0]?.message?.content || '{}';
-        const cleaned = String(rawText).replace(/```json|```/g, '').trim();
-        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
-        return parseAndFormatAiData(parsed, `Groq Llama 4 Vision (${m.split('/').pop()})`);
+      if (!dirRes.ok) return null;
+      const dirData = await dirRes.json();
+      const rawText = dirData?.choices?.[0]?.message?.content || '{}';
+      const withoutThinking = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '');
+      const cleaned = withoutThinking.replace(/```json|```/g, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      return JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+    };
+
+    for (const m of groqModels) {
+      const parsed = await tryGroqModel(m);
+      if (parsed) {
+        return parseAndFormatAiData(parsed, `Groq Vision (${m.split('/').pop()})`);
+      }
+    }
+
+    // Autodescubrimiento de modelos multimodales activos en Groq si cambian de nombre
+    const modelsRes = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${gk}` }
+    });
+    if (modelsRes.ok) {
+      const modelsJson = await modelsRes.json();
+      const activeVision = (modelsJson?.data || [])
+        .filter((x) => x.active !== false && Array.isArray(x.input_modalities) && x.input_modalities.includes('image'))
+        .map((x) => x.id)
+        .filter((id) => !groqModels.includes(id));
+      for (const m of activeVision) {
+        const parsed = await tryGroqModel(m);
+        if (parsed) {
+          return parseAndFormatAiData(parsed, `Groq Vision (${m.split('/').pop()})`);
+        }
       }
     }
   } catch (err) {

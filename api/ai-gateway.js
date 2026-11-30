@@ -29,9 +29,26 @@ function checkRateLimit(ip) {
 }
 
 function parseJsonFromAiText(rawText = '{}') {
-  const cleaned = String(rawText).replace(/```json|```/g, '').trim();
+  const withoutThinking = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const cleaned = withoutThinking.replace(/```json|```/g, '').trim();
   const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
   return JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+}
+
+async function discoverActiveGroqVisionModels(apiKey) {
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${apiKey}` }
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list = Array.isArray(json?.data) ? json.data : [];
+    return list
+      .filter((m) => m.active !== false && Array.isArray(m.input_modalities) && m.input_modalities.includes('image'))
+      .map((m) => m.id);
+  } catch {
+    return [];
+  }
 }
 
 async function callOpenAiCompatibleVision({ endpoint, apiKey, models, prompt, dataUrl, temperature }) {
@@ -199,25 +216,49 @@ export default async function handler(req, res) {
 
     const errors = [];
 
-    // 1. Probar Groq Llama 4 Vision (Ultra rápido para fotos de tacómetro y texto)
+    // 1. Probar Groq Cloud Vision (qwen/qwen3.8-27b activo para imagen + texto)
     if (groqKey) {
-      const groqRes = await callOpenAiCompatibleVision({
+      let groqModelsToTry = fullDataUrl
+        ? [
+            'qwen/qwen3.8-27b',
+            'meta-llama/llama-4-scout-17b-16e-instruct',
+            'meta-llama/llama-4-maverick-17b-128e-instruct'
+          ]
+        : [
+            'openai/gpt-oss-120b',
+            'openai/gpt-oss-20b',
+            'qwen/qwen3.8-27b'
+          ];
+
+      let groqRes = await callOpenAiCompatibleVision({
         endpoint: 'https://api.groq.com/openai/v1/chat/completions',
         apiKey: groqKey,
-        models: [
-          'meta-llama/llama-4-scout-17b-16e-instruct',
-          'meta-llama/llama-4-maverick-17b-128e-instruct',
-          'llama-3.2-90b-vision-preview',
-          'llama-3.2-11b-vision-preview'
-        ],
+        models: groqModelsToTry,
         prompt,
         dataUrl: fullDataUrl,
         temperature
       });
+
+      // Si hubo cambio de ID de modelo multimodal en Groq, autodescubrir modelos con input_modalities: ["image"]
+      if (!groqRes.ok && fullDataUrl) {
+        const discovered = await discoverActiveGroqVisionModels(groqKey);
+        const freshModels = discovered.filter((m) => !groqModelsToTry.includes(m));
+        if (freshModels.length > 0) {
+          groqRes = await callOpenAiCompatibleVision({
+            endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+            apiKey: groqKey,
+            models: freshModels,
+            prompt,
+            dataUrl: fullDataUrl,
+            temperature
+          });
+        }
+      }
+
       if (groqRes.ok) {
         return res.status(200).json({
           success: true,
-          provider: 'Groq Llama 4 Vision',
+          provider: `Groq Vision (${groqRes.model})`,
           model: groqRes.model,
           data: groqRes.data
         });
