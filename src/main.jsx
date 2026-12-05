@@ -55,3 +55,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </RootErrorBoundary>
   </React.StrictMode>
 );
+
+// Registrar Service Worker para PWA instalable a 1 toque y Modo Retén Sin Señal
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => null);
+  });
+}
